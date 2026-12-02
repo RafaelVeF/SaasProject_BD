@@ -141,6 +141,34 @@ services:
       start_period: 15s
 
   # ==========================================
+  # AUTO-INITIALISATION & FIXTURES (Zéro manuel)
+  # ==========================================
+  mongo-setup:
+    image: mongo:7.0
+    container_name: nexusflow-mongo-setup
+    volumes:
+      - ./scripts:/scripts:ro
+    entrypoint: ["bash", "/scripts/init-cluster.sh"]
+    depends_on:
+      configsvr:
+        condition: service_healthy
+      shard1-a:
+        condition: service_healthy
+      shard1-b:
+        condition: service_healthy
+      shard1-c:
+        condition: service_healthy
+      shard2-a:
+        condition: service_healthy
+      shard2-b:
+        condition: service_healthy
+      shard2-c:
+        condition: service_healthy
+    networks:
+      - saas-network
+    restart: "no"
+
+  # ==========================================
   # APPLICATION SAAS NEXUSFLOW
   # ==========================================
   app:
@@ -154,8 +182,16 @@ services:
     depends_on:
       mongos:
         condition: service_healthy
+      mongo-setup:
+        condition: service_completed_successfully
     networks:
       - saas-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>r.json()).then(d=>process.exit(d.database==='CONNECTED'?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
 volumes:
   configsvr_data:
