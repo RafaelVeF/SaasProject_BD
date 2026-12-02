@@ -1,19 +1,148 @@
 services:
-  mongodb:
+  # ==========================================
+  # CONFIG SERVER (Métadonnées du cluster)
+  # ==========================================
+  configsvr:
     image: mongo:7.0
-    container_name: nexusflow-mongodb
+    container_name: nexusflow-configsvr
+    command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
     restart: unless-stopped
     volumes:
-      - mongo_data:/data/db
+      - configsvr_data:/data/db
     networks:
       - saas-network
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD", "mongosh", "--port", "27019", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
       start_period: 10s
 
+  # ==========================================
+  # SHARD 1 (Replica Set 3 nœuds : Quorum 2/3)
+  # ==========================================
+  shard1-a:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-a
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_a_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard1-b:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-b
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_b_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard1-c:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-c
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_c_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ==========================================
+  # SHARD 2 (Replica Set 3 nœuds : Quorum 2/3)
+  # ==========================================
+  shard2-a:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-a
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_a_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard2-b:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-b
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_b_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard2-c:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-c
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_c_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ==========================================
+  # ROUTEUR MONGOS (Point d'entrée unique)
+  # ==========================================
+  mongos:
+    image: mongo:7.0
+    container_name: nexusflow-mongos
+    command: mongos --configdb rs-config/configsvr:27019 --port 27017 --bind_ip_all
+    restart: unless-stopped
+    depends_on:
+      configsvr:
+        condition: service_healthy
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27017", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+  # ==========================================
+  # APPLICATION SAAS NEXUSFLOW
+  # ==========================================
   app:
     build: .
     container_name: nexusflow-app
@@ -23,13 +152,19 @@ services:
     env_file:
       - config.env
     depends_on:
-      mongodb:
+      mongos:
         condition: service_healthy
     networks:
       - saas-network
 
 volumes:
-  mongo_data:
+  configsvr_data:
+  shard1_a_data:
+  shard1_b_data:
+  shard1_c_data:
+  shard2_a_data:
+  shard2_b_data:
+  shard2_c_data:
 
 networks:
   saas-network:
