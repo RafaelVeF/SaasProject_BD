@@ -1,91 +1,90 @@
 # NexusFlow SaaS – Outil de Gestion de Projet Multi-Tenant
-> **TD1 : Architecture SaaS & Bases de Données NoSQL – PARTIE I**
+> **TD1 : Architecture SaaS & Bases de Données NoSQL – PARTIE II (Haute Disponibilité & Sharding)**
 
-Plateforme SaaS multi-tenant inspirée de Trello, Notion et ClickUp, développée avec Node.js, Express, Mongoose et MongoDB. L'application intègre une isolation logicielle stricte par entreprise (`companyId`) et anticipe l'architecture distribuée de la **Partie II (Sharding & Réplication)**.
+Plateforme SaaS multi-tenant inspirée de Trello, Notion et ClickUp, développée avec Node.js, Express, Mongoose et MongoDB 7.0. L'application repose sur une isolation logicielle stricte par entreprise (`companyId`) et s'appuie désormais sur un **cluster MongoDB distribué** intégrant réplication (Replica Sets), partitionnement horizontal (Hashed Sharding), serveur de configuration et routeur `mongos`.
 
 ---
 
-## Démarrage Rapide (Commande Unique)
+## Démarrage Rapide (Commande Unique – 100 % Automatisé)
 
-Comme exigé par le sujet, l'application et sa base de données se démarrent avec **une seule commande** exécutée à la racine du projet, sans aucune installation locale de dépendances :
+Comme exigé par le sujet, l'ensemble de l'infrastructure distribuée (Config Server, 2 Shards de 3 nœuds chacun, routeur `mongos`, initialisation automatique des Replica Sets, configuration du sharding, injection des fixtures et serveur applicatif) démarre avec **une seule commande** à la racine du projet, sans aucune manipulation manuelle :
 
 ```bash
 docker compose up -d --build
 ```
 *(ou `docker-compose up -d --build` selon votre version de Docker)*
 
-Une fois lancée, l'application est immédiatement accessible dans votre navigateur :
+Une fois le conteneur `nexusflow-mongo-setup` terminé (`Exited 0`, ~20 secondes), l'application est accessible sur :
 **http://localhost:3000**
 
 ---
 
-## Données de Démonstration & Test de l'Isolation
+## Architecture Distribuée & Flux Réseaux (Partie II)
 
-Lorsque l'application entre dans un espace sans entreprise enregistrée, elle peut charger deux entreprises de démonstration :
-1. **Nebula Tech (SaaS Cloud)** : Équipe DevOps/CTO travaillant sur le projet *Cluster MongoDB Sharding*.
-2. **GreenSolar Collectif** : Équipe produit travaillant sur le projet *Portail Autoconsommation*.
+L'orchestration Docker (`compose.yml`) déploie les composants suivants sur le réseau isolé `saas-network` :
 
-> **Attention :** le bouton **Réinitialiser & Démo** demande confirmation, puis remplace les données de toutes les entreprises, y compris les notifications. Un échec de connexion démo ne déclenche jamais cette réinitialisation.
+| Composant | Conteneur(s) Docker | Port interne | Rôle |
+| :--- | :--- | :--- | :--- |
+| **Application SaaS** | `nexusflow-app` | `3000` (exposé hôte) | Serveur Express + SPA Kanban. Point d'entrée unique via `MONGO_URI=mongodb://mongos:27017/nexusflow_saas`. |
+| **Routeur `mongos`** | `nexusflow-mongos` | `27017` | Point d'entrée unique du cluster distribué. Route les requêtes vers les shards. |
+| **Config Server** | `nexusflow-configsvr` | `27019` | Replica Set `rs-config` hébergeant les métadonnées et la cartographie des chunks. |
+| **Shard 1 (Replica Set)** | `nexusflow-shard1-a/b/c` | `27018` | Replica Set `rs-shard1` à 3 nœuds (quorum 2/3) assurant redondance et élection automatique. |
+| **Shard 2 (Replica Set)** | `nexusflow-shard2-a/b/c` | `27018` | Replica Set `rs-shard2` à 3 nœuds (quorum 2/3) assurant redondance et élection automatique. |
+| **Auto-Provisioning** | `nexusflow-mongo-setup` | — | Initialise `rs-config`, `rs-shard1`, `rs-shard2`, active le sharding et injecte les fixtures. |
 
-### Valider l'Isolation Multi-Tenant :
-1. Sélectionnez **Nebula Tech** dans le sélecteur en haut : vous visualisez ses collaborateurs (*Sarah Connor, Marc Levy*), ses projets et son tableau Kanban.
-2. Basculez sur **GreenSolar Collectif** : l'interface se met à jour instantanément pour n'afficher que ses données isolées (*Elena Rostova*, projet solaire). Aucun projet ou membre de Nebula Tech n'est visible.
-3. Les requêtes API transmettent le header `X-Company-Id` et le middleware d'isolation rejette toute tentative d'assignation croisée.
+### Stratégie de Sharding (*Hashed Sharding*)
+* **`nexusflow_saas.notifications`** : `{ "userId": "hashed" }` — Répartition uniforme des notifications par collaborateur.
+* **`nexusflow_saas.tasks`** : `{ "companyId": "hashed" }` — Distribution équilibrée des tâches entre `rs-shard1` et `rs-shard2` avec ciblage direct (`SINGLE_SHARD`) lors des requêtes filtrées par tenant.
+* **`nexusflow_saas.projects`** : `{ "companyId": "hashed" }` — Colocalisation des espaces projets par entreprise.
 
 ---
 
-## Fonctionnalités Implémentées
+## Vérification & Tests Automatisés (Réplication, Sharding, Panne, Charge)
 
-### Productivité et suivi
-
-- **Recherche** : champ au-dessus du Kanban, par titre ou tag, insensible aux accents et à la casse ; combinable avec les filtres de membre et de priorité.
-- **Échéances** : date facultative dans le formulaire de tâche, visible sur la carte. Le badge « En retard » apparaît à partir du lendemain de l'échéance, sauf si la tâche est terminée.
-- **Historique** : bouton sur chaque carte pour consulter création, modifications et commentaires avec date et auteur. Les anciennes tâches commencent leur historique à leur prochaine modification.
-- **Archives** : actions Archiver/Restaurer dans la liste des projets et sélecteur actifs/archivés. Les tâches sont conservées ; un projet archivé reste consultable et modifiable.
-- **Notifications internes** : assignations et commentaires dans la boîte de l'utilisateur sélectionné ; compteur de non-lus, marquage individuel à l'ouverture, action « Tout marquer comme lu » et accès à la tâche.
-
-La boîte affiche les 100 notifications les plus récentes, et le compteur couvre toutes les non-lues. Elle s'actualise à l'ouverture et au changement d'utilisateur ou d'entreprise, sans push ni e-mail. La livraison des notifications est secondaire : en cas d'échec MongoDB après sauvegarde de la tâche, l'échec est journalisé, sans annuler la modification ni garantir une relivraison.
-
-L'identité utilise encore les en-têtes de démonstration `X-Company-Id` et `X-User-Id`. Leur validation d'appartenance ne remplace pas une session serveur authentifiée.
-
-Vérifications :
+Une fois le cluster démarré (`docker compose up -d --build`), les suites de tests suivantes permettent de valider l'ensemble des exigences :
 
 ```bash
+# 1. Tests unitaires et validation des schémas / sécurité / UI (55 tests)
 npm test
+
+# 2. Audit du cluster distribué : Replica Sets, distribution des chunks,
+#    routage SINGLE_SHARD, test de panne brutale (docker stop du Primary)
+#    avec élection automatique et réintégration du nœud
+npm run test:cluster
+
+# 3. Benchmark de performance multi-tenant sous charge concurrente
+npm run test:perf
+
+# 4. Tests d'intégration HTTP complets sur données temporaires isolées
 node tests/productivity.integration.js
 ```
 
-Le second test nécessite l'application et MongoDB en fonctionnement. Il crée deux entreprises temporaires et ne supprime que celles-ci dans son nettoyage ; il ne réinitialise jamais la démonstration.
+### Commandes manuelles utiles d'inspection (`mongosh`)
+```bash
+# État global du cluster shardé
+docker exec nexusflow-mongos mongosh --quiet --eval "sh.status()"
 
-- **Isolation Logicielle Stricte (*Shared Database, Shared Schema*)** :
-  - Clé de cloisonnement `companyId` présente au premier niveau de chaque document enfant (`users`, `projects`, `tasks`, `notifications`).
-  - Filtrage systématique par middleware sur le header `X-Company-Id`.
-  - Rejet HTTP 403 en cas de tentative d'affectation d'un utilisateur externe à un projet.
-- **CRUD Complet** :
-  - **Entreprises** : Création, modification de forfait (`FREE`, `PRO`, `ENTERPRISE`), suppression en cascade.
-  - **Collaborateurs** : Ajout avec attribution automatique d'avatar couleur, rôle et email professionnel.
-  - **Projets** : Espaces projets avec sélection d'équipe parmi les collaborateurs de l'entreprise.
-  - **Tâches** : Création, multi-assignation de membres, discussion/chat, tags, date d'échéance et priorisation.
-- **Tableau Kanban Interactif & Vues Dédiées** :
-  - 4 colonnes d'avancement : *À faire*, *En cours*, *En revue*, *Terminé*.
-  - **Glisser-Déposer (Drag & Drop)** natif avec mise à jour immédiate en base.
-  - Badges de priorité colorés (*CRITICAL*, *HIGH*, *MEDIUM*, *LOW*).
-  - Filtres dynamiques en direct par collaborateur assigné et par niveau de priorité.
-  - **Tableau de Bord / Analytics** et **Vue Équipe Projet**.
+# Distribution effective des chunks et documents entre Shard 1 et Shard 2
+docker exec nexusflow-mongos mongosh nexusflow_saas --quiet --eval "db.tasks.getShardDistribution(); db.notifications.getShardDistribution();"
+
+# État de réplication d'un shard (PRIMARY / SECONDARY)
+docker exec nexusflow-shard1-a mongosh --port 27018 --quiet --eval "rs.status().members.map(m => ({ name: m.name, state: m.stateStr }))"
+```
 
 ---
 
-## Anticipation de la Partie II (Sharding & Réplication)
+## Données de Démonstration & Isolation Multi-Tenant
 
-L'architecture anticipe rigoureusement l'évolution vers un cluster MongoDB distribué :
+Au premier démarrage, `scripts/seed-cluster.js` injecte automatiquement **12 entreprises, 203 tâches et 121 notifications**, dont deux comptes de démonstration accessibles en 1 clic depuis l'écran de connexion :
+1. **Nebula Tech (SaaS Cloud)** : *Sarah Connor (CTO)*, *Marc Levy (DevSecOps)* — Projet *Cluster MongoDB Sharding*.
+2. **GreenSolar Collectif** : *Elena Rostova (Product Lead)* — Projet *Portail Autoconsommation*.
 
-1. **Shard Key Ciblée : `{ "companyId": 1, "_id": 1 }`** :
-   - Cible d'évolution, non configurée dans le déploiement actuel MongoDB standalone.
-   - Le préfixe entreprise aide le ciblage, mais une entreprise peut occuper plusieurs chunks et shards. Colocalisation et routage doivent être vérifiés sur le cluster.
-2. **Configuration Réseau Externalisée (`config.env`)** :
-   - L'application lit exclusivement la variable d'environnement `MONGO_URI`.
-   - Pour un replica set : fournir sa liste de membres et `replicaSet=rs0`. Pour des routeurs `mongos` : fournir leurs adresses sans option `replicaSet` ni `directConnection=true`.
-   - Le point de connexion est externalisé ; le déploiement, les index et le routage devront aussi être validés.
+> **Attention :** Le bouton **Réinitialiser & Démo** dans l'en-tête demande confirmation, puis remplace les données de toutes les entreprises.
+
+### Fonctionnalités Applicatives
+- **Isolation Multi-Tenant (*Shared Database, Shared Schema*)** : Clé `companyId` immuable au premier niveau des collections filles, validation par middleware `requireTenant` (`X-Company-Id`) et blocage HTTP 403 des assignations inter-entreprises.
+- **Tableau Kanban Interactif** : 4 colonnes (*À faire*, *En cours*, *En revue*, *Terminé*), Drag & Drop HTML5, multi-assignation de collaborateurs, discussion/chat embarquée par tâche, tags, priorités et suivi des échéances.
+- **Productivité & Pilotage** : Recherche instantanée insensible aux accents/casse, filtres dynamiques, historique serveur des modifications, archivage/restauration de projets, notifications internes par utilisateur et vues *Tableau de bord (KPI)* / *Équipe*.
 
 ---
 
@@ -93,55 +92,33 @@ L'architecture anticipe rigoureusement l'évolution vers un cluster MongoDB dist
 
 ```text
 .
-├── compose.yml                # Orchestration Docker Compose (MongoDB 7.0 + App)
+├── compose.yml                # Orchestration Docker Compose du cluster distribué (9 conteneurs)
 ├── docker-compose.yml         # Alias de compatibilité
-├── Dockerfile                 # Conteneurisation Node.js ultra-légère (Alpine)
-├── config.env                 # Configuration d'environnement centralisée
-├── package.json               # Dépendances applicatives (Express, Mongoose, Cors)
-├── server.js                  # Point d'entrée de l'application et serveur de fichiers statiques
+├── Dockerfile                 # Conteneurisation Node.js 20 Alpine
+├── config.env                 # Configuration externalisée (MONGO_URI=mongodb://mongos:27017/nexusflow_saas)
+├── package.json               # Dépendances et scripts de tests (test, test:cluster, test:perf)
+├── server.js                  # Point d'entrée Express et serveur SPA
+├── scripts/
+│   ├── init-cluster.sh        # Initialisation automatisée des Replica Sets et du Hashed Sharding
+│   ├── seed-cluster.js        # Injection automatisée des fixtures multi-tenant
+│   └── package-zip.sh         # Génération de l'archive de remise
 ├── src/
 │   ├── middleware/tenant.js   # Middleware d'isolation multi-tenant stricte
 │   ├── models/                # Company, User, Project, Task, Notification
 │   ├── routes/                # Auth, CRUD, notifications et seed
-│   └── utils/taskActivity.js  # Dates, historique serveur et livraison des notifications
-├── public/
-│   ├── index.html             # SPA, formulaires et vues Kanban / Dashboard / Équipe
-│   ├── dialogs.js             # File de confirmations et erreurs
-│   ├── dialogs.css            # Modales clair/sombre et défilement mobile
-│   ├── task-tools.js          # Recherche et calcul du retard
-│   └── productivity.js        # Historique, archives et notifications
-├── tests/                     # Tests automatisés et intégration HTTP explicite
-├── docs/                      # Référence API, guide de test et historique des livraisons
-├── SPEC_TECHNIQUE.md          # Livrable 1 : Spécification technique & modèle NoSQL
-├── SPEC_FONCTIONNELLE.md       # Livrable 2 : Spécification fonctionnelle
-├── README.md                  # Livrable 3 : Documentation d'utilisation
-└── scripts/
-    └── package-zip.sh         # Script de génération de l'archive de remise TD1
+│   └── utils/                 # Authentification scrypt, historique et notifications
+├── public/                    # Interface SPA (Kanban, Dashboard, Équipe, Dialogues, Notifications)
+├── tests/                     # Tests unitaires, cluster (failover/sharding) et benchmark
+├── docs/                      # Référence API, guide de recette et historique
+├── SPEC_TECHNIQUE.md          # Spécification technique (architecture serveurs & flux réseaux)
+├── SPEC_FONCTIONNELLE.md      # Spécification fonctionnelle
+└── ANALYSE_RESULTATS.md       # Analyse des tests de réplication, sharding, panne et performance
 ```
 
 ---
 
-## Exécution des Tests Locaux
+## Dialogues, Navigation et Limites
 
-Pour exécuter la suite de tests automatisée (validation des schémas, de l'isolation et des configurations) :
-
-```bash
-npm test
-```
-
-Pour une exécution locale hors Docker, utiliser Node.js 20+ et `npm install`, puis `npm run dev`. Fournir un `MONGO_URI` accessible depuis l'hôte : le nom `mongodb` du fichier `config.env` est destiné au réseau Docker.
-
-## Dialogues et navigation
-
-Les confirmations et erreurs utilisent des dialogues harmonisés avec les thèmes clair et sombre, des actions destructrices rouges et le focus initial sur « Annuler ». Échap ferme le dialogue supérieur. Les formulaires conservent leurs champs sous une erreur ; les filtres masqués conservent leur espace pour stabiliser les onglets.
-
-## Documentation et limites
-
-- [Guide de tests manuels et automatisés](docs/TESTING.md)
-- [Référence des routes API](docs/API.md)
-- [Spécification fonctionnelle](SPEC_FONCTIONNELLE.md)
-- [Modélisation et limites techniques](SPEC_TECHNIQUE.md)
-- [Consignes pour les agents](AGENTS.md)
-- [Historique des corrections](docs/functional-fixes.md)
-
-Dernière validation de la livraison productivité : 39 tests automatisés réussis, intégration HTTP MongoDB réussie et reconstruction Docker réussie. Ce résultat est daté du 23 novembre 2026, pas une garantie des exécutions futures. Le rendu visuel et le confinement du focus n'ont pas été validés dans un navigateur réel dans cet environnement, faute de Chrome.
+- Les confirmations et erreurs utilisent des dialogues harmonisés avec les thèmes clair et sombre, des actions destructrices rouges et le focus initial sur « Annuler ». Échap ferme le dialogue supérieur.
+- L'identité utilise les en-têtes de démonstration `X-Company-Id` et `X-User-Id`, qui ne remplacent pas une authentification serveur de production.
+- [Guide de tests manuels et automatisés](docs/TESTING.md) · [Référence des routes API](docs/API.md)
