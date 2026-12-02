@@ -43,7 +43,7 @@ async function run() {
     // 2. VÉRIFICATION DU SHARDING & DE LA RÉPARTITION DES DONNÉES
     // ----------------------------------------------------------
     console.log('\n[2/3] Vérification de la répartition des données (Hashed Sharding)...');
-    const distJson = mongoshEval('nexusflow-mongos', 27017, `
+    const distJson = mongoshEval('nexusflow-mongos1', 27017, `
         const dbSaaS = db.getSiblingDB('nexusflow_saas');
         const cfg = db.getSiblingDB('config');
 

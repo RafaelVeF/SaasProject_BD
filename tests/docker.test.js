@@ -21,7 +21,8 @@ test('Docker configuration files exist and contain distributed cluster services 
         'nexusflow-shard2-a',
         'nexusflow-shard2-b',
         'nexusflow-shard2-c',
-        'nexusflow-mongos',
+        'nexusflow-mongos1',
+        'nexusflow-mongos2',
         'nexusflow-mongo-setup',
         'nexusflow-app'
     ];

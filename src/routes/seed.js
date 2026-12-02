@@ -125,6 +125,63 @@ router.post('/', async (req, res) => {
             memberIds: [uB1._id]
         });
 
+        // Tenants supplémentaires pour maintenir la répartition multi-shards après un reset démo
+        const statuses = ['TODO', 'IN_PROGRESS', 'REVIEW', 'DONE'];
+        const priorities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+        const extraTasks = [];
+        const extraNotifs = [];
+
+        for (let i = 1; i <= 10; i++) {
+            const tenant = await Company.create({
+                name: `ScaleUp Tenant #${i}`,
+                plan: i % 2 === 0 ? 'ENTERPRISE' : 'PRO'
+            });
+            const lead = await User.create({
+                companyId: tenant._id,
+                name: `Admin Tenant ${i}`,
+                email: `admin${i}@tenant${i}.io`,
+                role: 'Lead',
+                avatarColor: '#0ea5e9'
+            });
+            const proj = await Project.create({
+                companyId: tenant._id,
+                name: `Roadmap Q${(i % 4) + 1} - Tenant ${i}`,
+                description: 'Projet multi-tenant distribué',
+                memberIds: [lead._id]
+            });
+
+            for (let t = 1; t <= 15; t++) {
+                const taskId = new (require('mongoose').Types.ObjectId)();
+                extraTasks.push({
+                    _id: taskId,
+                    companyId: tenant._id,
+                    projectId: proj._id,
+                    assigneeId: lead._id,
+                    assigneeIds: [lead._id],
+                    title: `Tâche #${t} (Tenant ${i})`,
+                    description: 'Tâche distribuée sur cluster shardé',
+                    status: statuses[t % 4],
+                    priority: priorities[t % 4],
+                    tags: ['Sharding', `Tenant${i}`]
+                });
+                if (t <= 10) {
+                    extraNotifs.push({
+                        companyId: tenant._id,
+                        userId: lead._id,
+                        projectId: proj._id,
+                        taskId,
+                        type: 'assignment',
+                        message: `Assignation automatique tâche #${t}`
+                    });
+                }
+            }
+        }
+
+        await Promise.all([
+            Task.insertMany(extraTasks),
+            require('../models/Notification').insertMany(extraNotifs)
+        ]);
+
         await Task.create([
             {
                 companyId: compB._id,
@@ -163,6 +220,8 @@ router.post('/', async (req, res) => {
             message: 'Données de démonstration générées avec succès !',
             companies: [compA, compB]
         });
+
+
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

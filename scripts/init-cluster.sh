@@ -61,12 +61,12 @@ done
 until mongosh --host shard2-a:27018 --quiet --eval 'rs.isMaster().ismaster || rs.isMaster().secondary' | grep -q "true"; do
   sleep 2
 done
-until mongosh --host mongos:27017 --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q "1"; do
+until mongosh --host mongos1:27017 --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q "1"; do
   sleep 2
 done
 
 echo "=== [4/5] Ajout des Shards et activation du Hashed Sharding ==="
-mongosh --host mongos:27017 --quiet --eval '
+mongosh --host mongos1:27017 --quiet --eval '
 const shards = db.adminCommand({ listShards: 1 }).shards.map(s => s._id);
 if (!shards.includes("rs-shard1")) {
   sh.addShard("rs-shard1/shard1-a:27018,shard1-b:27018,shard1-c:27018");
@@ -85,6 +85,6 @@ print("Sharding configuré avec succès.");
 '
 
 echo "=== [5/5] Injection automatique des fixtures (si base vide) ==="
-mongosh --host mongos:27017 /scripts/seed-cluster.js
+mongosh --host mongos1:27017 /scripts/seed-cluster.js
 
 echo "=== Cluster MongoDB prêt et opérationnel ! ==="

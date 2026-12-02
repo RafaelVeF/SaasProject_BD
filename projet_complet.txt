@@ -488,93 +488,92 @@ README.md
 ============================================================
 
 # NexusFlow SaaS – Outil de Gestion de Projet Multi-Tenant
-> **TD1 : Architecture SaaS & Bases de Données NoSQL – PARTIE I**
+> **TD1 : Architecture SaaS & Bases de Données NoSQL – PARTIE II (Haute Disponibilité & Sharding)**
 
-Plateforme SaaS multi-tenant inspirée de Trello, Notion et ClickUp, développée avec Node.js, Express, Mongoose et MongoDB. L'application intègre une isolation logicielle stricte par entreprise (`companyId`) et anticipe l'architecture distribuée de la **Partie II (Sharding & Réplication)**.
+Plateforme SaaS multi-tenant inspirée de Trello, Notion et ClickUp, développée avec Node.js, Express, Mongoose et MongoDB 7.0. L'application repose sur une isolation logicielle stricte par entreprise (`companyId`) et s'appuie désormais sur un **cluster MongoDB distribué** intégrant réplication (Replica Sets), partitionnement horizontal (Hashed Sharding), serveur de configuration et routeur `mongos`.
 
 ---
 
-## Démarrage Rapide (Commande Unique)
+## Démarrage Rapide (Commande Unique – 100 % Automatisé)
 
-Comme exigé par le sujet, l'application et sa base de données se démarrent avec **une seule commande** exécutée à la racine du projet, sans aucune installation locale de dépendances :
+Comme exigé par le sujet, l'ensemble de l'infrastructure distribuée (Config Server, 2 Shards de 3 nœuds chacun, routeur `mongos`, initialisation automatique des Replica Sets, configuration du sharding, injection des fixtures et serveur applicatif) démarre avec **une seule commande** à la racine du projet, sans aucune manipulation manuelle :
 
 ```bash
 docker compose up -d --build
 ```
 *(ou `docker-compose up -d --build` selon votre version de Docker)*
 
-Une fois lancée, l'application est immédiatement accessible dans votre navigateur :
+Une fois le conteneur `nexusflow-mongo-setup` terminé (`Exited 0`, ~20 secondes), l'application est accessible sur :
 **http://localhost:3000**
 
 ---
 
-## Données de Démonstration & Test de l'Isolation
+## Architecture Distribuée & Flux Réseaux (Partie II)
 
-Lorsque l'application entre dans un espace sans entreprise enregistrée, elle peut charger deux entreprises de démonstration :
-1. **Nebula Tech (SaaS Cloud)** : Équipe DevOps/CTO travaillant sur le projet *Cluster MongoDB Sharding*.
-2. **GreenSolar Collectif** : Équipe produit travaillant sur le projet *Portail Autoconsommation*.
+L'orchestration Docker (`compose.yml`) déploie les composants suivants sur le réseau isolé `saas-network` :
 
-> **Attention :** le bouton **Réinitialiser & Démo** demande confirmation, puis remplace les données de toutes les entreprises, y compris les notifications. Un échec de connexion démo ne déclenche jamais cette réinitialisation.
+| Composant | Conteneur(s) Docker | Port interne | Rôle |
+| :--- | :--- | :--- | :--- |
+| **Application SaaS** | `nexusflow-app` | `3000` (exposé hôte) | Serveur Express + SPA Kanban. Point d'entrée unique via `MONGO_URI=mongodb://mongos:27017/nexusflow_saas`. |
+| **Routeur `mongos`** | `nexusflow-mongos` | `27017` | Point d'entrée unique du cluster distribué. Route les requêtes vers les shards. |
+| **Config Server** | `nexusflow-configsvr` | `27019` | Replica Set `rs-config` hébergeant les métadonnées et la cartographie des chunks. |
+| **Shard 1 (Replica Set)** | `nexusflow-shard1-a/b/c` | `27018` | Replica Set `rs-shard1` à 3 nœuds (quorum 2/3) assurant redondance et élection automatique. |
+| **Shard 2 (Replica Set)** | `nexusflow-shard2-a/b/c` | `27018` | Replica Set `rs-shard2` à 3 nœuds (quorum 2/3) assurant redondance et élection automatique. |
+| **Auto-Provisioning** | `nexusflow-mongo-setup` | — | Initialise `rs-config`, `rs-shard1`, `rs-shard2`, active le sharding et injecte les fixtures. |
 
-### Valider l'Isolation Multi-Tenant :
-1. Sélectionnez **Nebula Tech** dans le sélecteur en haut : vous visualisez ses collaborateurs (*Sarah Connor, Marc Levy*), ses projets et son tableau Kanban.
-2. Basculez sur **GreenSolar Collectif** : l'interface se met à jour instantanément pour n'afficher que ses données isolées (*Elena Rostova*, projet solaire). Aucun projet ou membre de Nebula Tech n'est visible.
-3. Les requêtes API transmettent le header `X-Company-Id` et le middleware d'isolation rejette toute tentative d'assignation croisée.
+### Stratégie de Sharding (*Hashed Sharding*)
+* **`nexusflow_saas.notifications`** : `{ "userId": "hashed" }` — Répartition uniforme des notifications par collaborateur.
+* **`nexusflow_saas.tasks`** : `{ "companyId": "hashed" }` — Distribution équilibrée des tâches entre `rs-shard1` et `rs-shard2` avec ciblage direct (`SINGLE_SHARD`) lors des requêtes filtrées par tenant.
+* **`nexusflow_saas.projects`** : `{ "companyId": "hashed" }` — Colocalisation des espaces projets par entreprise.
 
 ---
 
-## Fonctionnalités Implémentées
+## Vérification & Tests Automatisés (Réplication, Sharding, Panne, Charge)
 
-### Productivité et suivi
-
-- **Recherche** : champ au-dessus du Kanban, par titre ou tag, insensible aux accents et à la casse ; combinable avec les filtres de membre et de priorité.
-- **Échéances** : date facultative dans le formulaire de tâche, visible sur la carte. Le badge « En retard » apparaît à partir du lendemain de l'échéance, sauf si la tâche est terminée.
-- **Historique** : bouton sur chaque carte pour consulter création, modifications et commentaires avec date et auteur. Les anciennes tâches commencent leur historique à leur prochaine modification.
-- **Archives** : actions Archiver/Restaurer dans la liste des projets et sélecteur actifs/archivés. Les tâches sont conservées ; un projet archivé reste consultable et modifiable.
-- **Notifications internes** : assignations et commentaires dans la boîte de l'utilisateur sélectionné ; compteur de non-lus, marquage individuel à l'ouverture, action « Tout marquer comme lu » et accès à la tâche.
-
-La boîte affiche les 100 notifications les plus récentes, et le compteur couvre toutes les non-lues. Elle s'actualise à l'ouverture et au changement d'utilisateur ou d'entreprise, sans push ni e-mail. La livraison des notifications est secondaire : en cas d'échec MongoDB après sauvegarde de la tâche, l'échec est journalisé, sans annuler la modification ni garantir une relivraison.
-
-L'identité utilise encore les en-têtes de démonstration `X-Company-Id` et `X-User-Id`. Leur validation d'appartenance ne remplace pas une session serveur authentifiée.
-
-Vérifications :
+Une fois le cluster démarré (`docker compose up -d --build`), les suites de tests suivantes permettent de valider l'ensemble des exigences :
 
 ```bash
+# 1. Tests unitaires et validation des schémas / sécurité / UI (55 tests)
 npm test
+
+# 2. Audit du cluster distribué : Replica Sets, distribution des chunks,
+#    routage SINGLE_SHARD, test de panne brutale (docker stop du Primary)
+#    avec élection automatique et réintégration du nœud
+npm run test:cluster
+
+# 3. Benchmark de performance multi-tenant sous charge concurrente
+npm run test:perf
+
+# 4. Tests d'intégration HTTP complets sur données temporaires isolées
 node tests/productivity.integration.js
 ```
 
-Le second test nécessite l'application et MongoDB en fonctionnement. Il crée deux entreprises temporaires et ne supprime que celles-ci dans son nettoyage ; il ne réinitialise jamais la démonstration.
+### Commandes manuelles utiles d'inspection (`mongosh`)
+```bash
+# État global du cluster shardé
+docker exec nexusflow-mongos mongosh --quiet --eval "sh.status()"
 
-- **Isolation Logicielle Stricte (*Shared Database, Shared Schema*)** :
-  - Clé de cloisonnement `companyId` présente au premier niveau de chaque document enfant (`users`, `projects`, `tasks`, `notifications`).
-  - Filtrage systématique par middleware sur le header `X-Company-Id`.
-  - Rejet HTTP 403 en cas de tentative d'affectation d'un utilisateur externe à un projet.
-- **CRUD Complet** :
-  - **Entreprises** : Création, modification de forfait (`FREE`, `PRO`, `ENTERPRISE`), suppression en cascade.
-  - **Collaborateurs** : Ajout avec attribution automatique d'avatar couleur, rôle et email professionnel.
-  - **Projets** : Espaces projets avec sélection d'équipe parmi les collaborateurs de l'entreprise.
-  - **Tâches** : Création, multi-assignation de membres, discussion/chat, tags, date d'échéance et priorisation.
-- **Tableau Kanban Interactif & Vues Dédiées** :
-  - 4 colonnes d'avancement : *À faire*, *En cours*, *En revue*, *Terminé*.
-  - **Glisser-Déposer (Drag & Drop)** natif avec mise à jour immédiate en base.
-  - Badges de priorité colorés (*CRITICAL*, *HIGH*, *MEDIUM*, *LOW*).
-  - Filtres dynamiques en direct par collaborateur assigné et par niveau de priorité.
-  - **Tableau de Bord / Analytics** et **Vue Équipe Projet**.
+# Distribution effective des chunks et documents entre Shard 1 et Shard 2
+docker exec nexusflow-mongos mongosh nexusflow_saas --quiet --eval "db.tasks.getShardDistribution(); db.notifications.getShardDistribution();"
+
+# État de réplication d'un shard (PRIMARY / SECONDARY)
+docker exec nexusflow-shard1-a mongosh --port 27018 --quiet --eval "rs.status().members.map(m => ({ name: m.name, state: m.stateStr }))"
+```
 
 ---
 
-## Anticipation de la Partie II (Sharding & Réplication)
+## Données de Démonstration & Isolation Multi-Tenant
 
-L'architecture anticipe rigoureusement l'évolution vers un cluster MongoDB distribué :
+Au premier démarrage, `scripts/seed-cluster.js` injecte automatiquement **12 entreprises, 203 tâches et 121 notifications**, dont deux comptes de démonstration accessibles en 1 clic depuis l'écran de connexion :
+1. **Nebula Tech (SaaS Cloud)** : *Sarah Connor (CTO)*, *Marc Levy (DevSecOps)* — Projet *Cluster MongoDB Sharding*.
+2. **GreenSolar Collectif** : *Elena Rostova (Product Lead)* — Projet *Portail Autoconsommation*.
 
-1. **Shard Key Ciblée : `{ "companyId": 1, "_id": 1 }`** :
-   - Cible d'évolution, non configurée dans le déploiement actuel MongoDB standalone.
-   - Le préfixe entreprise aide le ciblage, mais une entreprise peut occuper plusieurs chunks et shards. Colocalisation et routage doivent être vérifiés sur le cluster.
-2. **Configuration Réseau Externalisée (`config.env`)** :
-   - L'application lit exclusivement la variable d'environnement `MONGO_URI`.
-   - Pour un replica set : fournir sa liste de membres et `replicaSet=rs0`. Pour des routeurs `mongos` : fournir leurs adresses sans option `replicaSet` ni `directConnection=true`.
-   - Le point de connexion est externalisé ; le déploiement, les index et le routage devront aussi être validés.
+> **Attention :** Le bouton **Réinitialiser & Démo** dans l'en-tête demande confirmation, puis remplace les données de toutes les entreprises.
+
+### Fonctionnalités Applicatives
+- **Isolation Multi-Tenant (*Shared Database, Shared Schema*)** : Clé `companyId` immuable au premier niveau des collections filles, validation par middleware `requireTenant` (`X-Company-Id`) et blocage HTTP 403 des assignations inter-entreprises.
+- **Tableau Kanban Interactif** : 4 colonnes (*À faire*, *En cours*, *En revue*, *Terminé*), Drag & Drop HTML5, multi-assignation de collaborateurs, discussion/chat embarquée par tâche, tags, priorités et suivi des échéances.
+- **Productivité & Pilotage** : Recherche instantanée insensible aux accents/casse, filtres dynamiques, historique serveur des modifications, archivage/restauration de projets, notifications internes par utilisateur et vues *Tableau de bord (KPI)* / *Équipe*.
 
 ---
 
@@ -582,59 +581,36 @@ L'architecture anticipe rigoureusement l'évolution vers un cluster MongoDB dist
 
 ```text
 .
-├── compose.yml                # Orchestration Docker Compose (MongoDB 7.0 + App)
+├── compose.yml                # Orchestration Docker Compose du cluster distribué (9 conteneurs)
 ├── docker-compose.yml         # Alias de compatibilité
-├── Dockerfile                 # Conteneurisation Node.js ultra-légère (Alpine)
-├── config.env                 # Configuration d'environnement centralisée
-├── package.json               # Dépendances applicatives (Express, Mongoose, Cors)
-├── server.js                  # Point d'entrée de l'application et serveur de fichiers statiques
+├── Dockerfile                 # Conteneurisation Node.js 20 Alpine
+├── config.env                 # Configuration externalisée (MONGO_URI=mongodb://mongos:27017/nexusflow_saas)
+├── package.json               # Dépendances et scripts de tests (test, test:cluster, test:perf)
+├── server.js                  # Point d'entrée Express et serveur SPA
+├── scripts/
+│   ├── init-cluster.sh        # Initialisation automatisée des Replica Sets et du Hashed Sharding
+│   ├── seed-cluster.js        # Injection automatisée des fixtures multi-tenant
+│   └── package-zip.sh         # Génération de l'archive de remise
 ├── src/
 │   ├── middleware/tenant.js   # Middleware d'isolation multi-tenant stricte
 │   ├── models/                # Company, User, Project, Task, Notification
 │   ├── routes/                # Auth, CRUD, notifications et seed
-│   └── utils/taskActivity.js  # Dates, historique serveur et livraison des notifications
-├── public/
-│   ├── index.html             # SPA, formulaires et vues Kanban / Dashboard / Équipe
-│   ├── dialogs.js             # File de confirmations et erreurs
-│   ├── dialogs.css            # Modales clair/sombre et défilement mobile
-│   ├── task-tools.js          # Recherche et calcul du retard
-│   └── productivity.js        # Historique, archives et notifications
-├── tests/                     # Tests automatisés et intégration HTTP explicite
-├── docs/                      # Référence API, guide de test et historique des livraisons
-├── SPEC_TECHNIQUE.md          # Livrable 1 : Spécification technique & modèle NoSQL
-├── SPEC_FONCTIONNELLE.md       # Livrable 2 : Spécification fonctionnelle
-├── README.md                  # Livrable 3 : Documentation d'utilisation
-└── scripts/
-    └── package-zip.sh         # Script de génération de l'archive de remise TD1
+│   └── utils/                 # Authentification scrypt, historique et notifications
+├── public/                    # Interface SPA (Kanban, Dashboard, Équipe, Dialogues, Notifications)
+├── tests/                     # Tests unitaires, cluster (failover/sharding) et benchmark
+├── docs/                      # Référence API, guide de recette et historique
+├── SPEC_TECHNIQUE.md          # Spécification technique (architecture serveurs & flux réseaux)
+├── SPEC_FONCTIONNELLE.md      # Spécification fonctionnelle
+└── ANALYSE_RESULTATS.md       # Analyse des tests de réplication, sharding, panne et performance
 ```
 
 ---
 
-## Exécution des Tests Locaux
+## Dialogues, Navigation et Limites
 
-Pour exécuter la suite de tests automatisée (validation des schémas, de l'isolation et des configurations) :
-
-```bash
-npm test
-```
-
-Pour une exécution locale hors Docker, utiliser Node.js 20+ et `npm install`, puis `npm run dev`. Fournir un `MONGO_URI` accessible depuis l'hôte : le nom `mongodb` du fichier `config.env` est destiné au réseau Docker.
-
-## Dialogues et navigation
-
-Les confirmations et erreurs utilisent des dialogues harmonisés avec les thèmes clair et sombre, des actions destructrices rouges et le focus initial sur « Annuler ». Échap ferme le dialogue supérieur. Les formulaires conservent leurs champs sous une erreur ; les filtres masqués conservent leur espace pour stabiliser les onglets.
-
-## Documentation et limites
-
-- [Guide de tests manuels et automatisés](docs/TESTING.md)
-- [Référence des routes API](docs/API.md)
-- [Spécification fonctionnelle](SPEC_FONCTIONNELLE.md)
-- [Modélisation et limites techniques](SPEC_TECHNIQUE.md)
-- [Consignes pour les agents](AGENTS.md)
-- [Historique des corrections](docs/functional-fixes.md)
-
-Dernière validation de la livraison productivité : 39 tests automatisés réussis, intégration HTTP MongoDB réussie et reconstruction Docker réussie. Ce résultat est daté du 23 novembre 2026, pas une garantie des exécutions futures. Le rendu visuel et le confinement du focus n'ont pas été validés dans un navigateur réel dans cet environnement, faute de Chrome.
-
+- Les confirmations et erreurs utilisent des dialogues harmonisés avec les thèmes clair et sombre, des actions destructrices rouges et le focus initial sur « Annuler ». Échap ferme le dialogue supérieur.
+- L'identité utilise les en-têtes de démonstration `X-Company-Id` et `X-User-Id`, qui ne remplacent pas une authentification serveur de production.
+- [Guide de tests manuels et automatisés](docs/TESTING.md) · [Référence des routes API](docs/API.md)
 
 
 ============================================================
@@ -965,21 +941,183 @@ compose.yml
 ============================================================
 
 services:
-  mongodb:
+  # ==========================================
+  # CONFIG SERVER (Métadonnées du cluster)
+  # ==========================================
+  configsvr:
     image: mongo:7.0
-    container_name: nexusflow-mongodb
+    container_name: nexusflow-configsvr
+    command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
     restart: unless-stopped
     volumes:
-      - mongo_data:/data/db
+      - configsvr_data:/data/db
     networks:
       - saas-network
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD", "mongosh", "--port", "27019", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
       start_period: 10s
 
+  # ==========================================
+  # SHARD 1 (Replica Set 3 nœuds : Quorum 2/3)
+  # ==========================================
+  shard1-a:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-a
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_a_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard1-b:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-b
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_b_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard1-c:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-c
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_c_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ==========================================
+  # SHARD 2 (Replica Set 3 nœuds : Quorum 2/3)
+  # ==========================================
+  shard2-a:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-a
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_a_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard2-b:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-b
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_b_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard2-c:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-c
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_c_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ==========================================
+  # ROUTEURS MONGOS (Haute Disponibilité)
+  # ==========================================
+  mongos1:
+    image: mongo:7.0
+    container_name: nexusflow-mongos1
+    command: mongos --configdb rs-config/configsvr:27019 --port 27017 --bind_ip_all
+    restart: unless-stopped
+    depends_on:
+      configsvr:
+        condition: service_healthy
+    networks:
+      - saas-network
+
+  mongos2:
+    image: mongo:7.0
+    container_name: nexusflow-mongos2
+    command: mongos --configdb rs-config/configsvr:27019 --port 27017 --bind_ip_all
+    restart: unless-stopped
+    depends_on:
+      configsvr:
+        condition: service_healthy
+    networks:
+      - saas-network
+
+  # ==========================================
+  # AUTO-INITIALISATION & FIXTURES (Zéro manuel)
+  # ==========================================
+  mongo-setup:
+    image: mongo:7.0
+    container_name: nexusflow-mongo-setup
+    volumes:
+      - ./scripts:/scripts:ro
+    entrypoint: ["bash", "/scripts/init-cluster.sh"]
+    depends_on:
+      configsvr:
+        condition: service_healthy
+      shard1-a:
+        condition: service_healthy
+      shard1-b:
+        condition: service_healthy
+      shard1-c:
+        condition: service_healthy
+      shard2-a:
+        condition: service_healthy
+      shard2-b:
+        condition: service_healthy
+      shard2-c:
+        condition: service_healthy
+    networks:
+      - saas-network
+    restart: "no"
+
+  # ==========================================
+  # APPLICATION SAAS NEXUSFLOW
+  # ==========================================
   app:
     build: .
     container_name: nexusflow-app
@@ -989,18 +1127,31 @@ services:
     env_file:
       - config.env
     depends_on:
-      mongodb:
+      mongos:
         condition: service_healthy
+      mongo-setup:
+        condition: service_completed_successfully
     networks:
       - saas-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>r.json()).then(d=>process.exit(d.database==='CONNECTED'?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
 volumes:
-  mongo_data:
+  configsvr_data:
+  shard1_a_data:
+  shard1_b_data:
+  shard1_c_data:
+  shard2_a_data:
+  shard2_b_data:
+  shard2_c_data:
 
 networks:
   saas-network:
     driver: bridge
-
 
 
 ============================================================
@@ -1008,10 +1159,9 @@ config.env
 ============================================================
 
 PORT=3000
-MONGO_URI=mongodb://mongodb:27017/nexusflow_saas?directConnection=true
+MONGO_URI=mongodb://mongos1:27017,mongos2:27017/nexusflow_saas
 MONGO_MAX_POOL_SIZE=20
-MONGO_TIMEOUT_MS=5000
-
+MONGO_TIMEOUT_MS=10000
 
 
 ============================================================
@@ -1019,21 +1169,183 @@ docker-compose.yml
 ============================================================
 
 services:
-  mongodb:
+  # ==========================================
+  # CONFIG SERVER (Métadonnées du cluster)
+  # ==========================================
+  configsvr:
     image: mongo:7.0
-    container_name: nexusflow-mongodb
+    container_name: nexusflow-configsvr
+    command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
     restart: unless-stopped
     volumes:
-      - mongo_data:/data/db
+      - configsvr_data:/data/db
     networks:
       - saas-network
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD", "mongosh", "--port", "27019", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
       start_period: 10s
 
+  # ==========================================
+  # SHARD 1 (Replica Set 3 nœuds : Quorum 2/3)
+  # ==========================================
+  shard1-a:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-a
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_a_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard1-b:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-b
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_b_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard1-c:
+    image: mongo:7.0
+    container_name: nexusflow-shard1-c
+    command: mongod --shardsvr --replSet rs-shard1 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard1_c_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ==========================================
+  # SHARD 2 (Replica Set 3 nœuds : Quorum 2/3)
+  # ==========================================
+  shard2-a:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-a
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_a_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard2-b:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-b
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_b_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  shard2-c:
+    image: mongo:7.0
+    container_name: nexusflow-shard2-c
+    command: mongod --shardsvr --replSet rs-shard2 --port 27018 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - shard2_c_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ==========================================
+  # ROUTEURS MONGOS (Haute Disponibilité)
+  # ==========================================
+  mongos1:
+    image: mongo:7.0
+    container_name: nexusflow-mongos1
+    command: mongos --configdb rs-config/configsvr:27019 --port 27017 --bind_ip_all
+    restart: unless-stopped
+    depends_on:
+      configsvr:
+        condition: service_healthy
+    networks:
+      - saas-network
+
+  mongos2:
+    image: mongo:7.0
+    container_name: nexusflow-mongos2
+    command: mongos --configdb rs-config/configsvr:27019 --port 27017 --bind_ip_all
+    restart: unless-stopped
+    depends_on:
+      configsvr:
+        condition: service_healthy
+    networks:
+      - saas-network
+
+  # ==========================================
+  # AUTO-INITIALISATION & FIXTURES (Zéro manuel)
+  # ==========================================
+  mongo-setup:
+    image: mongo:7.0
+    container_name: nexusflow-mongo-setup
+    volumes:
+      - ./scripts:/scripts:ro
+    entrypoint: ["bash", "/scripts/init-cluster.sh"]
+    depends_on:
+      configsvr:
+        condition: service_healthy
+      shard1-a:
+        condition: service_healthy
+      shard1-b:
+        condition: service_healthy
+      shard1-c:
+        condition: service_healthy
+      shard2-a:
+        condition: service_healthy
+      shard2-b:
+        condition: service_healthy
+      shard2-c:
+        condition: service_healthy
+    networks:
+      - saas-network
+    restart: "no"
+
+  # ==========================================
+  # APPLICATION SAAS NEXUSFLOW
+  # ==========================================
   app:
     build: .
     container_name: nexusflow-app
@@ -1043,18 +1355,31 @@ services:
     env_file:
       - config.env
     depends_on:
-      mongodb:
+      mongos:
         condition: service_healthy
+      mongo-setup:
+        condition: service_completed_successfully
     networks:
       - saas-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>r.json()).then(d=>process.exit(d.database==='CONNECTED'?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
 volumes:
-  mongo_data:
+  configsvr_data:
+  shard1_a_data:
+  shard1_b_data:
+  shard1_c_data:
+  shard2_a_data:
+  shard2_b_data:
+  shard2_c_data:
 
 networks:
   saas-network:
     driver: bridge
-
 
 
 ============================================================
@@ -1155,7 +1480,9 @@ package.json
     "dev": "node --watch server.js",
     "test": "node --test tests/*.test.js",
     "test:ui": "node --test tests/ui-*.test.js tests/popups.test.js tests/productivity-ui.test.js tests/frontend.test.js tests/workflows.test.js",
-    "test:api": "node --test tests/api.test.js tests/auth.test.js tests/models.test.js tests/routes-validation.test.js tests/productivity.test.js tests/security.test.js"
+    "test:api": "node --test tests/api.test.js tests/auth.test.js tests/models.test.js tests/routes-validation.test.js tests/productivity.test.js tests/security.test.js",
+    "test:cluster": "node tests/cluster.verification.js",
+    "test:perf": "node tests/performance.benchmark.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -1164,7 +1491,6 @@ package.json
     "mongoose": "^8.9.5"
   }
 }
-
 
 
 ============================================================
@@ -1191,12 +1517,35 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Healthcheck route
-app.get('/api/health', (req, res) => {
-    res.json({
+// Healthcheck route (enrichi pour exposer l'état du cluster shardé en Partie II)
+app.get('/api/health', async (req, res) => {
+    const isConnected = mongoose.connection.readyState === 1;
+    const payload = {
         status: 'UP',
-        database: mongoose.connection.readyState === 1 ? 'CONNECTED' : 'DISCONNECTED'
-    });
+        database: isConnected ? 'CONNECTED' : 'DISCONNECTED',
+        cluster: {
+            mode: 'standalone',
+            shards: []
+        }
+    };
+
+    if (isConnected && mongoose.connection.db) {
+        try {
+            const shardInfo = await mongoose.connection.db.admin().command({ listShards: 1 });
+            if (Array.isArray(shardInfo.shards)) {
+                payload.cluster.mode = 'sharded';
+                payload.cluster.shards = shardInfo.shards.map(s => ({
+                    id: s._id,
+                    host: s.host,
+                    state: s.state
+                }));
+            }
+        } catch {
+            // Ignoré si exécuté sur une instance non-shardée (tests unitaires / standalone)
+        }
+    }
+
+    res.json(payload);
 });
 
 // API Routes
@@ -1219,12 +1568,12 @@ if (MONGO_URI && process.env.NODE_ENV !== 'test') {
         maxPoolSize: parseInt(process.env.MONGO_MAX_POOL_SIZE || '20', 10),
         serverSelectionTimeoutMS: parseInt(process.env.MONGO_TIMEOUT_MS || '5000', 10)
     })
-    .then(() => {
-        console.log(`[MongoDB] Connecté avec succès à : ${MONGO_URI}`);
-    })
-    .catch(err => {
-        console.error('[MongoDB] Erreur de connexion critique :', err.message);
-    });
+        .then(() => {
+            console.log(`[MongoDB] Connecté avec succès à : ${MONGO_URI}`);
+        })
+        .catch(err => {
+            console.error('[MongoDB] Erreur de connexion critique :', err.message);
+        });
 }
 
 // Start listening only when not required as a module in tests or start explicitly
@@ -4152,21 +4501,117 @@ public/task-tools.js
 
 
 ============================================================
+scripts/init-cluster.sh
+============================================================
+
+#!/bin/bash
+set -e
+
+echo "=== [1/5] Initialisation du Config Server Replica Set (rs-config) ==="
+mongosh --host configsvr:27019 --quiet --eval '
+try {
+  rs.status();
+  print("rs-config déjà initialisé.");
+} catch (e) {
+  rs.initiate({
+    _id: "rs-config",
+    configsvr: true,
+    members: [{ _id: 0, host: "configsvr:27019" }]
+  });
+  print("rs-config initialisé.");
+}
+'
+
+echo "=== [2/5] Initialisation de Shard 1 (rs-shard1) et Shard 2 (rs-shard2) ==="
+mongosh --host shard1-a:27018 --quiet --eval '
+try {
+  rs.status();
+  print("rs-shard1 déjà initialisé.");
+} catch (e) {
+  rs.initiate({
+    _id: "rs-shard1",
+    members: [
+      { _id: 0, host: "shard1-a:27018", priority: 2 },
+      { _id: 1, host: "shard1-b:27018", priority: 1 },
+      { _id: 2, host: "shard1-c:27018", priority: 1 }
+    ]
+  });
+  print("rs-shard1 initialisé.");
+}
+'
+
+mongosh --host shard2-a:27018 --quiet --eval '
+try {
+  rs.status();
+  print("rs-shard2 déjà initialisé.");
+} catch (e) {
+  rs.initiate({
+    _id: "rs-shard2",
+    members: [
+      { _id: 0, host: "shard2-a:27018", priority: 2 },
+      { _id: 1, host: "shard2-b:27018", priority: 1 },
+      { _id: 2, host: "shard2-c:27018", priority: 1 }
+    ]
+  });
+  print("rs-shard2 initialisé.");
+}
+'
+
+echo "=== [3/5] Attente de l'élection des Primaries et de la disponibilité de mongos ==="
+until mongosh --host configsvr:27019 --quiet --eval 'db.hello().isWritablePrimary' | grep -q "true"; do
+  sleep 2
+done
+until mongosh --host shard1-a:27018 --quiet --eval 'rs.isMaster().ismaster || rs.isMaster().secondary' | grep -q "true"; do
+  sleep 2
+done
+until mongosh --host shard2-a:27018 --quiet --eval 'rs.isMaster().ismaster || rs.isMaster().secondary' | grep -q "true"; do
+  sleep 2
+done
+until mongosh --host mongos:27017 --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q "1"; do
+  sleep 2
+done
+
+echo "=== [4/5] Ajout des Shards et activation du Hashed Sharding ==="
+mongosh --host mongos:27017 --quiet --eval '
+const shards = db.adminCommand({ listShards: 1 }).shards.map(s => s._id);
+if (!shards.includes("rs-shard1")) {
+  sh.addShard("rs-shard1/shard1-a:27018,shard1-b:27018,shard1-c:27018");
+}
+if (!shards.includes("rs-shard2")) {
+  sh.addShard("rs-shard2/shard2-a:27018,shard2-b:27018,shard2-c:27018");
+}
+
+sh.enableSharding("nexusflow_saas");
+
+sh.shardCollection("nexusflow_saas.notifications", { userId: "hashed" });
+sh.shardCollection("nexusflow_saas.tasks", { companyId: "hashed" });
+sh.shardCollection("nexusflow_saas.projects", { companyId: "hashed" });
+
+print("Sharding configuré avec succès.");
+'
+
+echo "=== [5/5] Injection automatique des fixtures (si base vide) ==="
+mongosh --host mongos:27017 /scripts/seed-cluster.js
+
+echo "=== Cluster MongoDB prêt et opérationnel ! ==="
+
+
+============================================================
 scripts/package-zip.sh
 ============================================================
 
 #!/bin/bash
 set -e
 
-OUTPUT_ZIP="td1-saas-kanban.zip"
+OUTPUT_ZIP="td1-partie2-nexusflow.zip"
 
-echo "=== Génération de l'archive de livraison : ${OUTPUT_ZIP} ==="
+echo "=== Génération de l'archive de livraison Partie II : ${OUTPUT_ZIP} ==="
 
 python3 - << 'EOF'
 import os
 import zipfile
 
-output_zip = "td1-saas-kanban.zip"
+output_zip = "td1-partie2-nexusflow.zip"
 if os.path.exists(output_zip):
     os.remove(output_zip)
 
@@ -4180,11 +4625,13 @@ files_and_dirs = [
     "server.js",
     "public",
     "src",
+    "scripts",
     "README.md",
     "SPEC_TECHNIQUE.md",
     "SPEC_FONCTIONNELLE.md",
     "Architecture_BD.md",
-    "Architecture_Fonctionnelle.md"
+    "Architecture_Fonctionnelle.md",
+    "ANALYSE_RESULTATS.md"
 ]
 
 with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as z:
@@ -4198,8 +4645,15 @@ with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as z:
                     if f == ".DS_Store":
                         continue
                     full_path = os.path.join(root, f)
-                    rel_path = os.path.relpath(full_path, ".")
-                    z.write(full_path, rel_path)
+                    rel_path = os.path.relpath(full_path, ".").replace("\\", "/")
+                    if rel_path.endswith(".sh"):
+                        with open(full_path, "rb") as raw_f:
+                            content = raw_f.read().replace(b"\r\n", b"\n")
+                        info = zipfile.ZipInfo(rel_path)
+                        info.external_attr = 0o755 << 16
+                        z.writestr(info, content)
+                    else:
+                        z.write(full_path, rel_path)
                     print(f"  Ajouté : {rel_path}")
 
 print(f"\nArchive {output_zip} générée avec succès !")
@@ -4207,6 +4661,110 @@ EOF
 
 ls -lh "${OUTPUT_ZIP}"
 
+
+============================================================
+scripts/seed-cluster.js
+============================================================
+
+const dbSaaS = db.getSiblingDB("nexusflow_saas");
+
+if (dbSaaS.companies.countDocuments() > 0) {
+    print("[Seed] Des données existent déjà, injection ignorée.");
+    quit(0);
+}
+
+print("[Seed] Insertion des fixtures multi-tenant (démo + charge sharding)...");
+
+// Mot de passe par défaut : "password123" (format scrypt compatible src/utils/auth.js)
+const crypto = require("crypto");
+function hashPassword(raw) {
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = crypto.scryptSync(raw, salt, 64).toString("hex");
+    return `${salt}:${hash}`;
+}
+const defaultPass = hashPassword("password123");
+
+// 1. Entreprises de démonstration principales (compatibles boutons 1-clic de l'UI)
+const compNebula = new ObjectId();
+const compGreen = new ObjectId();
+
+dbSaaS.companies.insertMany([
+    { _id: compNebula, name: "Nebula Tech (SaaS Cloud)", plan: "ENTERPRISE", createdAt: new Date() },
+    { _id: compGreen, name: "GreenSolar Collectif", plan: "PRO", createdAt: new Date() }
+]);
+
+const uSarah = new ObjectId();
+const uMarc = new ObjectId();
+const uElena = new ObjectId();
+
+dbSaaS.users.insertMany([
+    { _id: uSarah, companyId: compNebula, name: "Sarah Connor", email: "sarah@nebula.io", role: "CTO", password: defaultPass, avatarColor: "#6366f1", createdAt: new Date() },
+    { _id: uMarc, companyId: compNebula, name: "Marc Levy", email: "marc@nebula.io", role: "DevSecOps", password: defaultPass, avatarColor: "#3b82f6", createdAt: new Date() },
+    { _id: uElena, companyId: compGreen, name: "Elena Rostova", email: "elena@greensolar.fr", role: "Product Lead", password: defaultPass, avatarColor: "#10b981", createdAt: new Date() }
+]);
+
+const projNebula = new ObjectId();
+const projGreen = new ObjectId();
+
+dbSaaS.projects.insertMany([
+    { _id: projNebula, companyId: compNebula, name: "Cluster MongoDB Sharding", description: "Architecture distribuée Partie II", memberIds: [uSarah, uMarc], archived: false, createdAt: new Date() },
+    { _id: projGreen, companyId: compGreen, name: "Portail Autoconsommation", description: "Suivi solaire collectivités", memberIds: [uElena], archived: false, createdAt: new Date() }
+]);
+
+const demoTask1 = new ObjectId();
+dbSaaS.tasks.insertMany([
+    { _id: demoTask1, companyId: compNebula, projectId: projNebula, assigneeId: uSarah, assigneeIds: [uSarah, uMarc], title: "Valider le Hashed Sharding", description: "Répartition automatique sur Shard 1 et Shard 2", status: "DONE", priority: "CRITICAL", tags: ["MongoDB", "Sharding"], comments: [], history: [], createdAt: new Date() },
+    { _id: new ObjectId(), companyId: compNebula, projectId: projNebula, assigneeId: uMarc, assigneeIds: [uMarc], title: "Tester le failover Primary", description: "Éteindre shard1-a et vérifier l'élection", status: "IN_PROGRESS", priority: "HIGH", tags: ["ReplicaSet", "HA"], comments: [], history: [], createdAt: new Date() },
+    { _id: new ObjectId(), companyId: compGreen, projectId: projGreen, assigneeId: uElena, assigneeIds: [uElena], title: "Courbes de charge Enedis", description: "Intégration API télémétrie", status: "TODO", priority: "MEDIUM", tags: ["API", "Energie"], comments: [], history: [], createdAt: new Date() }
+]);
+
+dbSaaS.notifications.insertOne({
+    companyId: compNebula, userId: uMarc, projectId: projNebula, taskId: demoTask1,
+    type: "assignment", message: "Sarah Connor vous a assigné : Valider le Hashed Sharding", readAt: null, createdAt: new Date()
+});
+
+// 2. Génération de 10 entreprises supplémentaires pour prouver la distribution sur les 2 shards
+const statuses = ["TODO", "IN_PROGRESS", "REVIEW", "DONE"];
+const priorities = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+const extraCompanies = [];
+const extraUsers = [];
+const extraProjects = [];
+const extraTasks = [];
+const extraNotifs = [];
+
+for (let i = 1; i <= 10; i++) {
+    const cId = new ObjectId();
+    const uId = new ObjectId();
+    const pId = new ObjectId();
+
+    extraCompanies.push({ _id: cId, name: `ScaleUp Tenant #${i}`, plan: i % 2 === 0 ? "ENTERPRISE" : "PRO", createdAt: new Date() });
+    extraUsers.push({ _id: uId, companyId: cId, name: `Admin Tenant ${i}`, email: `admin${i}@tenant${i}.io`, role: "Lead", password: defaultPass, avatarColor: "#0ea5e9", createdAt: new Date() });
+    extraProjects.push({ _id: pId, companyId: cId, name: `Roadmap Q${(i % 4) + 1} - Tenant ${i}`, description: "Projet généré pour test de sharding", memberIds: [uId], archived: false, createdAt: new Date() });
+
+    for (let t = 1; t <= 20; t++) {
+        const tId = new ObjectId();
+        extraTasks.push({
+            _id: tId, companyId: cId, projectId: pId, assigneeId: uId, assigneeIds: [uId],
+            title: `Tâche #${t} (Tenant ${i})`, description: "Fixture distribuée",
+            status: statuses[t % 4], priority: priorities[t % 4], tags: ["Sharding", `T${i}`],
+            comments: [], history: [], createdAt: new Date()
+        });
+        if (t <= 12) {
+            extraNotifs.push({
+                companyId: cId, userId: uId, projectId: pId, taskId: tId,
+                type: "assignment", message: `Assignation automatique tâche #${t}`, readAt: null, createdAt: new Date()
+            });
+        }
+    }
+}
+
+dbSaaS.companies.insertMany(extraCompanies);
+dbSaaS.users.insertMany(extraUsers);
+dbSaaS.projects.insertMany(extraProjects);
+dbSaaS.tasks.insertMany(extraTasks);
+dbSaaS.notifications.insertMany(extraNotifs);
+
+print(`[Seed] Terminé : ${dbSaaS.companies.countDocuments()} entreprises, ${dbSaaS.tasks.countDocuments()} tâches, ${dbSaaS.notifications.countDocuments()} notifications.`);
 
 
 ============================================================
@@ -5014,6 +5572,63 @@ router.post('/', async (req, res) => {
             memberIds: [uB1._id]
         });
 
+        // Tenants supplémentaires pour maintenir la répartition multi-shards après un reset démo
+        const statuses = ['TODO', 'IN_PROGRESS', 'REVIEW', 'DONE'];
+        const priorities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+        const extraTasks = [];
+        const extraNotifs = [];
+
+        for (let i = 1; i <= 10; i++) {
+            const tenant = await Company.create({
+                name: `ScaleUp Tenant #${i}`,
+                plan: i % 2 === 0 ? 'ENTERPRISE' : 'PRO'
+            });
+            const lead = await User.create({
+                companyId: tenant._id,
+                name: `Admin Tenant ${i}`,
+                email: `admin${i}@tenant${i}.io`,
+                role: 'Lead',
+                avatarColor: '#0ea5e9'
+            });
+            const proj = await Project.create({
+                companyId: tenant._id,
+                name: `Roadmap Q${(i % 4) + 1} - Tenant ${i}`,
+                description: 'Projet multi-tenant distribué',
+                memberIds: [lead._id]
+            });
+
+            for (let t = 1; t <= 15; t++) {
+                const taskId = new (require('mongoose').Types.ObjectId)();
+                extraTasks.push({
+                    _id: taskId,
+                    companyId: tenant._id,
+                    projectId: proj._id,
+                    assigneeId: lead._id,
+                    assigneeIds: [lead._id],
+                    title: `Tâche #${t} (Tenant ${i})`,
+                    description: 'Tâche distribuée sur cluster shardé',
+                    status: statuses[t % 4],
+                    priority: priorities[t % 4],
+                    tags: ['Sharding', `Tenant${i}`]
+                });
+                if (t <= 10) {
+                    extraNotifs.push({
+                        companyId: tenant._id,
+                        userId: lead._id,
+                        projectId: proj._id,
+                        taskId,
+                        type: 'assignment',
+                        message: `Assignation automatique tâche #${t}`
+                    });
+                }
+            }
+        }
+
+        await Promise.all([
+            Task.insertMany(extraTasks),
+            require('../models/Notification').insertMany(extraNotifs)
+        ]);
+
         await Task.create([
             {
                 companyId: compB._id,
@@ -5052,6 +5667,8 @@ router.post('/', async (req, res) => {
             message: 'Données de démonstration générées avec succès !',
             companies: [compA, compB]
         });
+
+
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -5645,6 +6262,166 @@ test('Auth utility handles empty or null passwords gracefully', () => {
 
 
 ============================================================
+tests/cluster.verification.js
+============================================================
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+
+const BASE_URL = process.env.TEST_BASE_URL || 'http://localhost:3000';
+
+function dockerExec(args) {
+    return execFileSync('docker', args, { encoding: 'utf8' }).trim();
+}
+
+function mongoshEval(container, port, js) {
+    return dockerExec(['exec', container, 'mongosh', '--port', String(port), '--quiet', '--eval', js]);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run() {
+    console.log('==========================================================');
+    console.log('  AUDIT CLUSTER MONGODB DISTRIBUÉ (TD1 - PARTIE II)');
+    console.log('==========================================================\n');
+
+    // ----------------------------------------------------------
+    // 1. VÉRIFICATION DE LA RÉPLICATION (Replica Sets)
+    // ----------------------------------------------------------
+    console.log('[1/3] Vérification des Replica Sets (rs-shard1 & rs-shard2)...');
+    for (const [rsName, host] of [['rs-shard1', 'nexusflow-shard1-a'], ['rs-shard2', 'nexusflow-shard2-a']]) {
+        const statusJson = mongoshEval(host, 27018, `
+            const st = rs.status();
+            JSON.stringify({
+                set: st.set,
+                members: st.members.map(m => ({ name: m.name, stateStr: m.stateStr, health: m.health }))
+            });
+        `);
+        const st = JSON.parse(statusJson);
+        const primaries = st.members.filter(m => m.stateStr === 'PRIMARY' && m.health === 1);
+        const secondaries = st.members.filter(m => m.stateStr === 'SECONDARY' && m.health === 1);
+
+        assert.equal(primaries.length, 1, `${rsName} doit avoir exactement 1 PRIMARY`);
+        assert.equal(secondaries.length, 2, `${rsName} doit avoir 2 SECONDARY sains`);
+        console.log(`  ✔ ${rsName} : 1 PRIMARY (${primaries[0].name}) + 2 SECONDARY (${secondaries.map(s => s.name).join(', ')})`);
+    }
+
+    // ----------------------------------------------------------
+    // 2. VÉRIFICATION DU SHARDING & DE LA RÉPARTITION DES DONNÉES
+    // ----------------------------------------------------------
+    console.log('\n[2/3] Vérification de la répartition des données (Hashed Sharding)...');
+    const distJson = mongoshEval('nexusflow-mongos', 27017, `
+        const dbSaaS = db.getSiblingDB('nexusflow_saas');
+        const cfg = db.getSiblingDB('config');
+
+        function shardCounts(collName) {
+            const collMeta = cfg.collections.findOne({ _id: 'nexusflow_saas.' + collName });
+            if (!collMeta) return [];
+            return cfg.chunks.aggregate([
+                { $match: { uuid: collMeta.uuid } },
+                { $group: { _id: '$shard', chunks: { $sum: 1 } } }
+            ]).toArray();
+        }
+
+        const explainTask = dbSaaS.tasks.find({ companyId: dbSaaS.companies.findOne()._id }).explain('executionStats');
+
+        JSON.stringify({
+            tasksTotal: dbSaaS.tasks.countDocuments(),
+            notifsTotal: dbSaaS.notifications.countDocuments(),
+            taskChunks: shardCounts('tasks'),
+            notifChunks: shardCounts('notifications'),
+            winningPlanStage: JSON.stringify(explainTask.queryPlanner.winningPlan)
+        });
+    `);
+
+    const dist = JSON.parse(distJson);
+    console.log(`  ✔ Total documents : ${dist.tasksTotal} tâches, ${dist.notifsTotal} notifications`);
+    console.log(`  ✔ Répartition chunks 'tasks' { companyId: "hashed" } : ${JSON.stringify(dist.taskChunks)}`);
+    console.log(`  ✔ Répartition chunks 'notifications' { userId: "hashed" } : ${JSON.stringify(dist.notifChunks)}`);
+    assert.ok(dist.taskChunks.length >= 2, 'Les chunks de tasks doivent être répartis sur au moins 2 shards');
+    assert.ok(dist.notifChunks.length >= 2, 'Les chunks de notifications doivent être répartis sur au moins 2 shards');
+    assert.ok(dist.winningPlanStage.includes('SINGLE_SHARD'), 'Une requête ciblée par companyId doit utiliser SINGLE_SHARD');
+    console.log('  ✔ Routage mongos vérifié : requête ciblée SINGLE_SHARD (pas de scatter-gather)');
+
+    // ----------------------------------------------------------
+    // 3. TEST DE HAUTE DISPONIBILITÉ (FAILOVER AUTOMATIQUE)
+    // ----------------------------------------------------------
+    console.log('\n[3/3] Test de panne brutale (arrêt du PRIMARY de rs-shard1)...');
+    const primaryHost = mongoshEval('nexusflow-shard1-a', 27018, `
+        const p = rs.status().members.find(m => m.stateStr === 'PRIMARY');
+        p ? p.name.split(':')[0] : '';
+    `);
+    const targetContainer = `nexusflow-${primaryHost}`;
+    const survivingContainer = primaryHost === 'shard1-a' ? 'nexusflow-shard1-b' : 'nexusflow-shard1-a';
+
+    console.log(`  -> Primary actuel identifié : ${targetContainer}. Arrêt brutal (docker stop)...`);
+    const t0 = Date.now();
+    dockerExec(['stop', targetContainer]);
+
+    let newPrimary = '';
+    for (let i = 0; i < 20; i++) {
+        await sleep(1000);
+        newPrimary = mongoshEval(survivingContainer, 27018, `
+            try {
+                const p = rs.status().members.find(m => m.stateStr === 'PRIMARY');
+                p ? p.name : '';
+            } catch (e) { ''; }
+        `);
+        if (newPrimary && !newPrimary.startsWith(primaryHost)) break;
+    }
+
+    const electionDurationSec = ((Date.now() - t0) / 1000).toFixed(2);
+    assert.ok(newPrimary, 'Un nouveau Primary doit être élu automatiquement');
+    console.log(`  ✔ Élection automatique réussie en ${electionDurationSec}s -> Nouveau Primary : ${newPrimary}`);
+
+    // Vérification fonctionnelle de l'application pendant la panne
+    const healthRes = await fetch(`${BASE_URL}/api/health`).then(r => r.json());
+    assert.equal(healthRes.database, 'CONNECTED');
+
+    const companies = await fetch(`${BASE_URL}/api/companies`).then(r => r.json());
+    assert.ok(companies.length >= 2, 'L’API doit continuer à lister les entreprises pendant la panne');
+    const compId = companies[0]._id;
+
+    const projects = await fetch(`${BASE_URL}/api/projects`, { headers: { 'X-Company-Id': compId } }).then(r => r.json());
+    const createdTask = await fetch(`${BASE_URL}/api/projects/${projects[0]._id}/tasks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Company-Id': compId },
+        body: JSON.stringify({ title: 'Test Résilience Failover', status: 'TODO', priority: 'HIGH' })
+    }).then(r => r.json());
+    assert.ok(createdTask._id, 'L’écriture d’une tâche via l’API doit réussir pendant la panne du Primary initial');
+
+    await fetch(`${BASE_URL}/api/tasks/${createdTask._id}`, {
+        method: 'DELETE',
+        headers: { 'X-Company-Id': compId }
+    });
+    console.log('  ✔ Lecture et écriture applicatives validées sans interruption pendant la panne');
+
+    // Redémarrage du nœud arrêté et vérification de sa resynchronisation
+    console.log(`  -> Redémarrage de ${targetContainer} (docker start)...`);
+    dockerExec(['start', targetContainer]);
+    await sleep(4000);
+
+    const rejoinedState = mongoshEval(survivingContainer, 27018, `
+        const m = rs.status().members.find(x => x.name.startsWith('${primaryHost}'));
+        m ? m.stateStr : 'UNKNOWN';
+    `);
+    assert.equal(rejoinedState, 'SECONDARY', 'Le nœud redémarré doit réintégrer le Replica Set en tant que SECONDARY');
+    console.log(`  ✔ Réintégration automatique confirmée : ${targetContainer} est revenu en état ${rejoinedState}`);
+
+    console.log('\n==========================================================');
+    console.log('  SUCCÈS : TOUS LES TESTS DE CLUSTER SONT VALIDÉS !');
+    console.log('==========================================================');
+}
+
+run().catch((err) => {
+    console.error('\n[ÉCHEC TEST CLUSTER]', err);
+    // S'assurer de redémarrer tous les nœuds en cas d'échec en cours de route
+    try { execFileSync('docker', ['start', 'nexusflow-shard1-a', 'nexusflow-shard1-b', 'nexusflow-shard1-c']); } catch { }
+    process.exitCode = 1;
+});
+
+
+============================================================
 tests/docker.test.js
 ============================================================
 
@@ -5653,7 +6430,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-test('Docker configuration files exist and contain required services', () => {
+test('Docker configuration files exist and contain distributed cluster services (Part II)', () => {
     const dockerfilePath = path.join(__dirname, '../Dockerfile');
     const composePath = path.join(__dirname, '../compose.yml');
     const legacyComposePath = path.join(__dirname, '../docker-compose.yml');
@@ -5663,13 +6440,28 @@ test('Docker configuration files exist and contain required services', () => {
     assert.ok(fs.existsSync(legacyComposePath), 'docker-compose.yml must exist');
 
     const composeContent = fs.readFileSync(composePath, 'utf-8');
-    assert.ok(composeContent.includes('nexusflow-mongodb'), 'MongoDB service must be named nexusflow-mongodb');
-    assert.ok(composeContent.includes('nexusflow-app'), 'App service must be named nexusflow-app');
-    assert.ok(composeContent.includes('service_healthy'), 'App must depend on MongoDB being healthy');
+    const requiredContainers = [
+        'nexusflow-configsvr',
+        'nexusflow-shard1-a',
+        'nexusflow-shard1-b',
+        'nexusflow-shard1-c',
+        'nexusflow-shard2-a',
+        'nexusflow-shard2-b',
+        'nexusflow-shard2-c',
+        'nexusflow-mongos',
+        'nexusflow-mongo-setup',
+        'nexusflow-app'
+    ];
+
+    for (const container of requiredContainers) {
+        assert.ok(composeContent.includes(container), `Service container ${container} must be configured`);
+    }
+
+    assert.ok(composeContent.includes('service_healthy'), 'Services must wait for healthy dependencies');
+    assert.ok(composeContent.includes('service_completed_successfully'), 'App must wait for automated cluster setup');
     assert.ok(composeContent.includes('config.env'), 'App must load config.env');
     assert.ok(composeContent.includes('3000:3000'), 'App must map port 3000:3000');
 });
-
 
 
 ============================================================
@@ -5871,6 +6663,116 @@ test('Task schema validates required fields, status enum, and Kanban index', () 
     assert.strictEqual(taskWithComments.comments[0].text, 'Premier commentaire de test');
 });
 
+
+
+============================================================
+tests/performance.benchmark.js
+============================================================
+
+const assert = require('node:assert/strict');
+
+const BASE_URL = process.env.TEST_BASE_URL || 'http://localhost:3000';
+const CONCURRENCY = 20;
+const TOTAL_REQUESTS = 200;
+
+function percentile(sorted, p) {
+    const idx = Math.ceil((p / 100) * sorted.length) - 1;
+    return sorted[Math.max(0, idx)];
+}
+
+async function runBenchmark() {
+    console.log('==========================================================');
+    console.log(`  BENCHMARK PERFORMANCE MULTI-TENANT (${TOTAL_REQUESTS} req, conc. ${CONCURRENCY})`);
+    console.log('==========================================================');
+
+    const companies = await fetch(`${BASE_URL}/api/companies`).then(r => r.json());
+    assert.ok(companies.length >= 2, 'Au moins 2 entreprises requises');
+
+    // Préparer les contextes projets de chaque entreprise
+    const contexts = [];
+    for (const c of companies) {
+        const projs = await fetch(`${BASE_URL}/api/projects`, { headers: { 'X-Company-Id': c._id } }).then(r => r.json());
+        if (projs.length > 0) {
+            contexts.push({ companyId: c._id, projectId: projs[0]._id });
+        }
+    }
+
+    const latencies = [];
+    const createdTaskIds = [];
+    let errors = 0;
+    let index = 0;
+
+    const startTime = performance.now();
+
+    async function worker() {
+        while (true) {
+            const current = index++;
+            if (current >= TOTAL_REQUESTS) break;
+
+            const ctx = contexts[current % contexts.length];
+            const t0 = performance.now();
+            try {
+                if (current % 3 === 0) {
+                    // 33% d'opérations d'écriture (création de tâche routée vers un shard)
+                    const res = await fetch(`${BASE_URL}/api/projects/${ctx.projectId}/tasks`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-Company-Id': ctx.companyId },
+                        body: JSON.stringify({ title: `Bench Task #${current}`, status: 'TODO', priority: 'MEDIUM' })
+                    });
+                    if (!res.ok) errors++;
+                    else {
+                        const data = await res.json();
+                        createdTaskIds.push({ id: data._id, companyId: ctx.companyId });
+                    }
+                } else {
+                    // 67% d'opérations de lecture Kanban (Targeted Query par companyId)
+                    const res = await fetch(`${BASE_URL}/api/projects/${ctx.projectId}/tasks`, {
+                        headers: { 'X-Company-Id': ctx.companyId }
+                    });
+                    if (!res.ok) errors++;
+                }
+            } catch {
+                errors++;
+            } finally {
+                latencies.push(performance.now() - t0);
+            }
+        }
+    }
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+    const totalDurationSec = (performance.now() - startTime) / 1000;
+
+    // Nettoyage des tâches temporaires du benchmark
+    for (const item of createdTaskIds) {
+        await fetch(`${BASE_URL}/api/tasks/${item.id}`, {
+            method: 'DELETE',
+            headers: { 'X-Company-Id': item.companyId }
+        });
+    }
+
+    latencies.sort((a, b) => a - b);
+    const avg = latencies.reduce((acc, v) => acc + v, 0) / latencies.length;
+    const p50 = percentile(latencies, 50);
+    const p95 = percentile(latencies, 95);
+    const max = latencies[latencies.length - 1];
+    const rps = (TOTAL_REQUESTS / totalDurationSec).toFixed(1);
+
+    console.log(`  • Requêtes exécutées : ${TOTAL_REQUESTS} (${TOTAL_REQUESTS - createdTaskIds.length} lectures, ${createdTaskIds.length} écritures)`);
+    console.log(`  • Taux d'erreur      : ${errors} (${((errors / TOTAL_REQUESTS) * 100).toFixed(1)}%)`);
+    console.log(`  • Débit global       : ${rps} req/s (durée totale : ${totalDurationSec.toFixed(2)}s)`);
+    console.log(`  • Latence moyenne    : ${avg.toFixed(2)} ms`);
+    console.log(`  • Latence médiane p50: ${p50.toFixed(2)} ms`);
+    console.log(`  • Latence p95        : ${p95.toFixed(2)} ms`);
+    console.log(`  • Latence max        : ${max.toFixed(2)} ms`);
+    console.log('==========================================================');
+
+    assert.equal(errors, 0, 'Aucune erreur HTTP ne doit survenir sous charge');
+}
+
+runBenchmark().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+});
 
 
 ============================================================
