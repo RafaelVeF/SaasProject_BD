@@ -14,7 +14,9 @@ test('Docker configuration files exist and contain distributed cluster services 
 
     const composeContent = fs.readFileSync(composePath, 'utf-8');
     const requiredContainers = [
-        'nexusflow-configsvr',
+        'nexusflow-configsvr1',
+        'nexusflow-configsvr2',
+        'nexusflow-configsvr3',
         'nexusflow-shard1-a',
         'nexusflow-shard1-b',
         'nexusflow-shard1-c',

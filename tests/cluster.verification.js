@@ -70,7 +70,7 @@ async function run() {
     const dist = JSON.parse(distJson);
     console.log(`  ✔ Total documents : ${dist.tasksTotal} tâches, ${dist.notifsTotal} notifications`);
     console.log(`  ✔ Répartition chunks 'tasks' { companyId: "hashed" } : ${JSON.stringify(dist.taskChunks)}`);
-    console.log(`  ✔ Répartition chunks 'notifications' { userId: "hashed" } : ${JSON.stringify(dist.notifChunks)}`);
+    console.log(`  ✔ Répartition chunks 'notifications' { companyId: "hashed" } : ${JSON.stringify(dist.notifChunks)}`);
     assert.ok(dist.taskChunks.length >= 2, 'Les chunks de tasks doivent être répartis sur au moins 2 shards');
     assert.ok(dist.notifChunks.length >= 2, 'Les chunks de notifications doivent être répartis sur au moins 2 shards');
     assert.ok(dist.winningPlanStage.includes('SINGLE_SHARD'), 'Une requête ciblée par companyId doit utiliser SINGLE_SHARD');
