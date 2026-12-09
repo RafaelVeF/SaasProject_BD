@@ -59,10 +59,10 @@ echo "=== [3/5] Attente de l'élection des Primaries et de la disponibilité de 
 until mongosh --host configsvr1:27019 --quiet --eval '!!db.hello().primary' | grep -q "true"; do
   sleep 2
 done
-until mongosh --host shard1-a:27018 --quiet --eval 'rs.isMaster().ismaster || rs.isMaster().secondary' | grep -q "true"; do
+until mongosh --host shard1-a:27018 --quiet --eval '!!db.hello().primary' | grep -q "true"; do
   sleep 2
 done
-until mongosh --host shard2-a:27018 --quiet --eval 'rs.isMaster().ismaster || rs.isMaster().secondary' | grep -q "true"; do
+until mongosh --host shard2-a:27018 --quiet --eval '!!db.hello().primary' | grep -q "true"; do
   sleep 2
 done
 until mongosh --host mongos1:27017 --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q "1"; do
@@ -81,6 +81,9 @@ if (!shards.includes("rs-shard2")) {
 
 sh.enableSharding("nexusflow_saas");
 
+// Relancer shardCollection avec la même clé renvoie ok : 1 (redémarrage sans -v).
+// Avec une clé différente, MongoDB renvoie AlreadyInitialized et le script échoue,
+// ce qui signale un volume créé avec une ancienne clé (à recréer avec down -v).
 sh.shardCollection("nexusflow_saas.notifications", { companyId: "hashed" });
 sh.shardCollection("nexusflow_saas.tasks", { companyId: "hashed" });
 sh.shardCollection("nexusflow_saas.projects", { companyId: "hashed" });

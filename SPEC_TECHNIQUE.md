@@ -92,7 +92,7 @@ Unités de travail visualisables et déplaçables au sein du tableau Kanban, sup
     {
       "userId": { "$oid": "670d1b000000000000000010" },
       "authorName": "Sarah Connor",
-      "text": "La shard key composite {companyId: 1, _id: 1} est validée pour la Partie II !",
+      "text": "La shard key {companyId: \"hashed\"} est validée pour la Partie II !",
       "createdAt": { "$date": "2026-10-14T16:20:00Z" }
     }
   ],

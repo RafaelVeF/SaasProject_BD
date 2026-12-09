@@ -87,6 +87,23 @@ async function run() {
     const targetContainer = `nexusflow-${primaryHost}`;
     const survivingContainer = primaryHost === 'shard1-a' ? 'nexusflow-shard1-b' : 'nexusflow-shard1-a';
 
+    // L'écriture de contrôle doit viser une entreprise hébergée sur rs-shard1,
+    // sinon elle partirait sur rs-shard2 et ne testerait pas la panne.
+    const compId = mongoshEval('nexusflow-mongos1', 27017, `
+        const d = db.getSiblingDB('nexusflow_saas');
+        let id = '';
+        for (const c of d.companies.find({}, { _id: 1 }).toArray()) {
+            const shards = d.tasks.find({ companyId: c._id }).explain().queryPlanner.winningPlan.shards || [];
+            if (shards.length === 1 && shards[0].shardName === 'rs-shard1' && d.projects.countDocuments({ companyId: c._id }) > 0) {
+                id = c._id.toString();
+                break;
+            }
+        }
+        id;
+    `);
+    assert.ok(compId, 'Une entreprise avec au moins un projet doit être hébergée sur rs-shard1');
+    console.log(`  -> Entreprise de test hébergée sur rs-shard1 : ${compId}`);
+
     console.log(`  -> Primary actuel identifié : ${targetContainer}. Arrêt brutal (docker stop)...`);
     const t0 = Date.now();
     dockerExec(['stop', targetContainer]);
@@ -113,7 +130,6 @@ async function run() {
 
     const companies = await fetch(`${BASE_URL}/api/companies`).then(r => r.json());
     assert.ok(companies.length >= 2, 'L’API doit continuer à lister les entreprises pendant la panne');
-    const compId = companies[0]._id;
 
     const projects = await fetch(`${BASE_URL}/api/projects`, { headers: { 'X-Company-Id': compId } }).then(r => r.json());
     const createdTask = await fetch(`${BASE_URL}/api/projects/${projects[0]._id}/tasks`, {
@@ -132,13 +148,20 @@ async function run() {
     // Redémarrage du nœud arrêté et vérification de sa resynchronisation
     console.log(`  -> Redémarrage de ${targetContainer} (docker start)...`);
     dockerExec(['start', targetContainer]);
-    await sleep(4000);
-
-    const rejoinedState = mongoshEval(survivingContainer, 27018, `
-        const m = rs.status().members.find(x => x.name.startsWith('${primaryHost}'));
-        m ? m.stateStr : 'UNKNOWN';
-    `);
-    assert.equal(rejoinedState, 'SECONDARY', 'Le nœud redémarré doit réintégrer le Replica Set en tant que SECONDARY');
+    // Le nœud passe par STARTUP2/RECOVERING, puis SECONDARY ; avec priority 2,
+    // shard1-a peut aussi avoir déjà repris le rôle de PRIMARY.
+    let rejoinedState = 'UNKNOWN';
+    for (let i = 0; i < 15; i++) {
+        await sleep(1000);
+        try {
+            rejoinedState = mongoshEval(survivingContainer, 27018, `
+                const m = rs.status().members.find(x => x.name.startsWith('${primaryHost}'));
+                m ? m.stateStr : 'UNKNOWN';
+            `);
+        } catch { rejoinedState = 'UNKNOWN'; }
+        if (rejoinedState === 'SECONDARY' || rejoinedState === 'PRIMARY') break;
+    }
+    assert.ok(['SECONDARY', 'PRIMARY'].includes(rejoinedState), `Le nœud redémarré doit réintégrer le Replica Set (état obtenu : ${rejoinedState})`);
     console.log(`  ✔ Réintégration automatique confirmée : ${targetContainer} est revenu en état ${rejoinedState}`);
 
     console.log('\n==========================================================');
