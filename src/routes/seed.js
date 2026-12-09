@@ -60,7 +60,7 @@ router.post('/', async (req, res) => {
                     {
                         userId: uA1._id,
                         authorName: 'Sarah Connor',
-                        text: 'La shard key composite {companyId: 1, _id: 1} est validée pour la Partie II !',
+                        text: 'La shard key {companyId: "hashed"} est validée pour la Partie II !',
                         createdAt: new Date(Date.now() - 3600000 * 2)
                     },
                     {

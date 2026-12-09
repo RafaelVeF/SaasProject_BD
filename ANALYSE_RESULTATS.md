@@ -51,9 +51,9 @@ Les documents ont été comptés directement sur chaque nœud de chaque shard, s
 
 | Collection | Clé | Documents rs-shard1 | Documents rs-shard2 | Chunks (shard1 / shard2) |
 | :--- | :--- | ---: | ---: | :--- |
-| tasks | `{ companyId: "hashed" }` | 101 (49,8 %) | 102 (50,2 %) | 2 / 2 |
-| projects | `{ companyId: "hashed" }` | 6 | 6 | — |
-| notifications | `{ companyId: "hashed" }` | 60 (49,6 %) | 61 (50,4 %) | 2 / 2 |
+| tasks | `{ companyId: "hashed" }` | 101 (49,8 %) | 102 (50,2 %) | 2 / 2 puis 1 / 1 |
+| projects | `{ companyId: "hashed" }` | 6 | 6 | 1 / 1 |
+| notifications | `{ companyId: "hashed" }` | 60 (49,6 %) | 61 (50,4 %) | 2 / 2 puis 1 / 1 |
 
 Placement des entreprises, déterminé avec `explain()` sur chaque `companyId` : **6 entreprises sur `rs-shard1` et 6 sur `rs-shard2`**.
 
@@ -64,7 +64,7 @@ Placement des entreprises, déterminé avec `explain()` sur chaque `companyId` :
 
 **Observations** :
 
-- La répartition est effective et presque équilibrée. Les 4 chunks de chaque collection ont été créés à l'avance sur les deux shards dès le `shardCollection`, sans attendre le balancer.
+- La répartition est effective et presque équilibrée. Le `shardCollection` sur une collection vide crée tout de suite 2 chunks par shard, sans attendre le balancer. Plus tard dans la journée, nous avons relevé 1 chunk par shard pour les trois collections : depuis MongoDB 7.0, l'AutoMerger fusionne les chunks voisins d'un même shard. Les plages couvertes et les documents ne changent pas de shard, chaque shard garde exactement ses entreprises.
 - L'équilibre à 50/50 est en partie dû au hasard : la répartition se fait par entreprise et non par document. Avec 12 tenants, une entreprise beaucoup plus volumineuse aurait déséquilibré les shards ; l'équilibre s'améliore avec le nombre d'entreprises.
 - Les requêtes de l'application, qui filtrent toujours `companyId`, n'interrogent qu'un seul shard. Seule une requête sans `companyId` est diffusée aux deux, et l'application n'en fait pas sur ces collections.
 
