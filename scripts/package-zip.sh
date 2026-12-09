@@ -24,12 +24,16 @@ files_and_dirs = [
     "public",
     "src",
     "scripts",
+    "tests",
+    "docs/API.md",
+    "docs/TESTING.md",
     "README.md",
     "SPEC_TECHNIQUE.md",
     "SPEC_FONCTIONNELLE.md",
     "Architecture_BD.md",
     "Architecture_Fonctionnelle.md",
-    "ANALYSE_RESULTATS.md"
+    "ANALYSE_RESULTATS.md",
+    "NexusFlow_Partie2_Livrable.docx"
 ]
 
 with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as z:

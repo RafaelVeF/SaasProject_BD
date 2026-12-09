@@ -8,7 +8,7 @@ services:
     command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
     restart: unless-stopped
     volumes:
-      - configsvr1_data:/data/db
+      - configsvr1_data:/data/configdb
     networks:
       - saas-network
     healthcheck:
@@ -24,7 +24,7 @@ services:
     command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
     restart: unless-stopped
     volumes:
-      - configsvr2_data:/data/db
+      - configsvr2_data:/data/configdb
     networks:
       - saas-network
     healthcheck:
@@ -40,7 +40,7 @@ services:
     command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
     restart: unless-stopped
     volumes:
-      - configsvr3_data:/data/db
+      - configsvr3_data:/data/configdb
     networks:
       - saas-network
     healthcheck:
@@ -201,6 +201,10 @@ services:
         condition: service_healthy
       configsvr3:
         condition: service_healthy
+      mongos1:
+        condition: service_started
+      mongos2:
+        condition: service_started
       shard1-a:
         condition: service_healthy
       shard1-b:
