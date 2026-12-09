@@ -1,0 +1,2 @@
+# Les scripts montés dans les conteneurs Linux doivent rester en LF (bash échoue sur \r)
+*.sh text eol=lf

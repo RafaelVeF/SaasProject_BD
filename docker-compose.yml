@@ -1,14 +1,46 @@
 services:
   # ==========================================
-  # CONFIG SERVER (Métadonnées du cluster)
+  # CONFIG SERVERS (Replica Set rs-config 3 nœuds : métadonnées du cluster)
   # ==========================================
-  configsvr:
+  configsvr1:
     image: mongo:7.0
-    container_name: nexusflow-configsvr
+    container_name: nexusflow-configsvr1
     command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
     restart: unless-stopped
     volumes:
-      - configsvr_data:/data/db
+      - configsvr1_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27019", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  configsvr2:
+    image: mongo:7.0
+    container_name: nexusflow-configsvr2
+    command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - configsvr2_data:/data/db
+    networks:
+      - saas-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27019", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  configsvr3:
+    image: mongo:7.0
+    container_name: nexusflow-configsvr3
+    command: mongod --configsvr --replSet rs-config --port 27019 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - configsvr3_data:/data/db
     networks:
       - saas-network
     healthcheck:
@@ -126,10 +158,14 @@ services:
   mongos1:
     image: mongo:7.0
     container_name: nexusflow-mongos1
-    command: mongos --configdb rs-config/configsvr:27019 --port 27017 --bind_ip_all
+    command: mongos --configdb rs-config/configsvr1:27019,configsvr2:27019,configsvr3:27019 --port 27017 --bind_ip_all
     restart: unless-stopped
     depends_on:
-      configsvr:
+      configsvr1:
+        condition: service_healthy
+      configsvr2:
+        condition: service_healthy
+      configsvr3:
         condition: service_healthy
     networks:
       - saas-network
@@ -137,10 +173,14 @@ services:
   mongos2:
     image: mongo:7.0
     container_name: nexusflow-mongos2
-    command: mongos --configdb rs-config/configsvr:27019 --port 27017 --bind_ip_all
+    command: mongos --configdb rs-config/configsvr1:27019,configsvr2:27019,configsvr3:27019 --port 27017 --bind_ip_all
     restart: unless-stopped
     depends_on:
-      configsvr:
+      configsvr1:
+        condition: service_healthy
+      configsvr2:
+        condition: service_healthy
+      configsvr3:
         condition: service_healthy
     networks:
       - saas-network
@@ -155,7 +195,11 @@ services:
       - ./scripts:/scripts:ro
     entrypoint: ["bash", "/scripts/init-cluster.sh"]
     depends_on:
-      configsvr:
+      configsvr1:
+        condition: service_healthy
+      configsvr2:
+        condition: service_healthy
+      configsvr3:
         condition: service_healthy
       shard1-a:
         condition: service_healthy
@@ -197,7 +241,9 @@ services:
       start_period: 10s
 
 volumes:
-  configsvr_data:
+  configsvr1_data:
+  configsvr2_data:
+  configsvr3_data:
   shard1_a_data:
   shard1_b_data:
   shard1_c_data:

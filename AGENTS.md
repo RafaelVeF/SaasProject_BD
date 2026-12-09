@@ -11,7 +11,7 @@ Unified Node.js / Express SaaS application (`nexusflow-saas`) serving an interac
 - `public/productivity.js`: Task history, project archive actions and notification inbox UI.
 - `src/utils/taskActivity.js`: Editable task-field allowlist, calendar-date normalization, server-generated history and notification delivery.
 - `src/models/Notification.js` / `src/routes/notifications.js`: Persistent recipient-scoped internal notifications.
-- `compose.yml` / `docker-compose.yml`: MongoDB 7.0 (`nexusflow-mongodb`) and application container (`nexusflow-app`).
+- `compose.yml` / `docker-compose.yml` (identical): MongoDB 7.0 sharded cluster (3 config servers `rs-config`, 2 shards `rs-shard1`/`rs-shard2` of 3 nodes, `mongos1`/`mongos2`), one-shot `mongo-setup` running `scripts/init-cluster.sh` + `scripts/seed-cluster.js`, and the app container (`nexusflow-app`).
 - `config.env`: Centralized environment variables (`PORT`, `MONGO_URI`, pool settings).
 
 All `npm` commands are run directly from the repository root.
@@ -41,7 +41,7 @@ Strict multi-tenant architecture (*shared database, shared schema*) defined in `
 - **Query Scoping**: Child-collection operations must filter by `companyId` resolved via `X-Company-Id` through `requireTenant`. Company management, authentication and the destructive demo seed have different existing scopes; do not treat them as authenticated tenant authorization.
 - **Recipient Scoping**: Notification reads and read-state changes additionally filter by `userId`, validated in the active company from `X-User-Id`. Never accept a recipient from a request body as the read scope.
 - **Index Prefix**: Compound indexes are strictly prefixed with `companyId` (e.g., `{ companyId: 1, projectId: 1, status: 1 }`).
-- **Part II Sharding Readiness**: Target shard key `{ companyId: 1, _id: 1 }` is planned, not deployed. A compound key alone does not guarantee that an entire company remains on one shard; routing and placement must be validated on the actual cluster.
+- **Part II Sharding (deployed)**: `projects`, `tasks` and `notifications` are sharded on `{ companyId: "hashed" }` by `scripts/init-cluster.sh`; `companies` and `users` stay unsharded. Each company lives on a single shard; keep `companyId` in every child-collection filter so `mongos` targets one shard. Rationale in `SPEC_TECHNIQUE.md` §6.4.
 
 ## Feature Invariants
 
@@ -69,7 +69,7 @@ Strict multi-tenant architecture (*shared database, shared schema*) defined in `
 
 - **Centralized Config**: Externalized in `config.env`.
   - `PORT=3000`
-  - `MONGO_URI=mongodb://mongodb:27017/nexusflow_saas?directConnection=true`
+  - `MONGO_URI=mongodb://mongos1:27017,mongos2:27017/nexusflow_saas`
   - `MONGO_MAX_POOL_SIZE=20`
-  - `MONGO_TIMEOUT_MS=5000`
-- **Part II Transition**: Changing `MONGO_URI` to a replica set or `mongos` router requires zero code changes.
+  - `MONGO_TIMEOUT_MS=10000`
+- **Part II**: the app only talks to the `mongos` routers; switching from standalone required no business-code change.

@@ -2,7 +2,7 @@
 set -e
 
 echo "=== [1/5] Initialisation du Config Server Replica Set (rs-config) ==="
-mongosh --host configsvr:27019 --quiet --eval '
+mongosh --host configsvr1:27019 --quiet --eval '
 try {
   rs.status();
   print("rs-config déjà initialisé.");
@@ -10,7 +10,11 @@ try {
   rs.initiate({
     _id: "rs-config",
     configsvr: true,
-    members: [{ _id: 0, host: "configsvr:27019" }]
+    members: [
+      { _id: 0, host: "configsvr1:27019" },
+      { _id: 1, host: "configsvr2:27019" },
+      { _id: 2, host: "configsvr3:27019" }
+    ]
   });
   print("rs-config initialisé.");
 }
@@ -52,7 +56,7 @@ try {
 '
 
 echo "=== [3/5] Attente de l'élection des Primaries et de la disponibilité de mongos ==="
-until mongosh --host configsvr:27019 --quiet --eval 'db.hello().isWritablePrimary' | grep -q "true"; do
+until mongosh --host configsvr1:27019 --quiet --eval '!!db.hello().primary' | grep -q "true"; do
   sleep 2
 done
 until mongosh --host shard1-a:27018 --quiet --eval 'rs.isMaster().ismaster || rs.isMaster().secondary' | grep -q "true"; do
@@ -77,7 +81,7 @@ if (!shards.includes("rs-shard2")) {
 
 sh.enableSharding("nexusflow_saas");
 
-sh.shardCollection("nexusflow_saas.notifications", { userId: "hashed" });
+sh.shardCollection("nexusflow_saas.notifications", { companyId: "hashed" });
 sh.shardCollection("nexusflow_saas.tasks", { companyId: "hashed" });
 sh.shardCollection("nexusflow_saas.projects", { companyId: "hashed" });
 
