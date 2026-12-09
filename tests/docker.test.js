@@ -6,11 +6,9 @@ const path = require('node:path');
 test('Docker configuration files exist and contain distributed cluster services (Part II)', () => {
     const dockerfilePath = path.join(__dirname, '../Dockerfile');
     const composePath = path.join(__dirname, '../compose.yml');
-    const legacyComposePath = path.join(__dirname, '../docker-compose.yml');
 
     assert.ok(fs.existsSync(dockerfilePath), 'Dockerfile must exist');
     assert.ok(fs.existsSync(composePath), 'compose.yml must exist');
-    assert.ok(fs.existsSync(legacyComposePath), 'docker-compose.yml must exist');
 
     const composeContent = fs.readFileSync(composePath, 'utf-8');
     const requiredContainers = [

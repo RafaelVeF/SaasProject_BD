@@ -16,7 +16,6 @@ if os.path.exists(output_zip):
 files_and_dirs = [
     "Dockerfile",
     "compose.yml",
-    "docker-compose.yml",
     "config.env",
     "package.json",
     "package-lock.json",
